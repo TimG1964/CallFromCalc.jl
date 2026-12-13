@@ -1671,6 +1671,9 @@ static int is_props_param(const typelib_MethodParameter *p)
 }
 
 static int is_async_method(const rtl_uString *method);
+static int method_has_flag(const rtl_uString *method, char flag);
+static void touch_handle(const BBuf *body, const char *hdr);
+static long g_sweep_marking;   /* set while a sweep recalculates the documents */
 static void async_invoke(BBuf *body, const char *hdr, uno_Any *ret);
 static void add_model(uno_Interface *props);
 static void maybe_start_sweep(void);
@@ -1729,6 +1732,8 @@ static void jl_invoke(const typelib_InterfaceMethodTypeDescription *m, uno_Any *
     add_model(props);
     if (is_async_method(m->aBase.pMemberName))
     {
+        if (__atomic_load_n(&g_sweep_marking, __ATOMIC_SEQ_CST) && method_has_flag(m->aBase.pMemberName, 'h'))
+            touch_handle(&body, hdr);
         async_invoke(&body, hdr, ret);
         return;
     }
@@ -2017,10 +2022,30 @@ static void argument_text(void *pReturn, const rtl_uString *prog, sal_Int32 k, i
 }
 
 
-static int is_async_method(const rtl_uString *method)
+static int method_has_flag(const rtl_uString *method, char flag)
 {
     const FnInfo *fn = find_fn(method);
-    return fn && strchr(fn->flags, 'a') != NULL;
+    return fn && strchr(fn->flags, flag) != NULL;
+}
+
+static int is_async_method(const rtl_uString *method)
+{
+    return method_has_flag(method, 'a');
+}
+
+/* During a sweep: tell Julia (/touch) that a cell still makes this call of an asynchronous
+   handle function, so that Julia marks the handle the call made. The result itself may come
+   from the table below, or Julia may see the request only after the sweep has ended: without
+   this, the sweep would free a handle that the cell shows. Runs on Calc's thread, inside the
+   sweep's recalculation, so it reaches Julia before the sweep ends. */
+static void touch_handle(const BBuf *body, const char *hdr)
+{
+    Response r;
+    LOCK();
+    const char *err = julia_post(&g_conn, "/touch", hdr, body->p, body->len, &r);
+    UNLOCK();
+    if (!err)
+        free(r.body.p);
 }
 
 /* ===================================================== asynchronous functions
@@ -2404,6 +2429,7 @@ static void *sweep_main(void *arg)
         return NULL;
     }
     free(r.body.p);
+    __atomic_store_n(&g_sweep_marking, 1, __ATOMIC_SEQ_CST);
     uno_Interface *models[MAX_MODELS];
     VLOCK();
     int n = g_nmodels;
@@ -2432,6 +2458,7 @@ static void *sweep_main(void *arg)
         }
         models[i]->release(models[i]);
     }
+    __atomic_store_n(&g_sweep_marking, 0, __ATOMIC_SEQ_CST);
     err = julia_post(&c, "/sweep-end", "", "", 0, &r);
     if (!err)
     {

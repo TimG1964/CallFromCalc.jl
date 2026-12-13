@@ -23,7 +23,7 @@ struct SheetFunction
     description::String
     params::Vector{NTuple{3,String}}
     unotypes::Vector{String}      # UNO type of each visible parameter
-    flags::String                 # for the add-in: "a" computes asynchronously
+    flags::String                 # for the add-in: "a" computes asynchronously, "h" returns a handle
 end
 SheetFunction(method, display, description, params, unotypes) =
     SheetFunction(method, display, description, params, unotypes, "")
@@ -45,7 +45,7 @@ end
 function generated_function(e::Exposed)
     params = [("p" * mangle(a), a, d) for (a, d) in zip(e.argnames, e.fullargdescriptions)]
     SheetFunction(method_name(e), uppercase(e.name), e.fulldescription, params, fill("any", length(params)),
-                  e.async ? "a" : "")
+                  string(e.async ? "a" : "", e.handle ? "h" : ""))
 end
 
 sheet_functions(registry=REGISTRY) =
@@ -71,7 +71,7 @@ them through XAddIn (it ignores CalcAddIns.xcu for an add-in that implements XAd
 Phase 3), and the add-in reads this file once.
 
 Format (UTF-8): one record per function, records separated by 0x1E, fields by 0x1F: UNO method
-name, display name, description, flags ("a": the add-in computes the result asynchronously),
+name, display name, description, flags ("a": the add-in computes the result asynchronously; "h": the result is a handle),
 then display name and description of each visible parameter.
 """
 function functions_table(registry=REGISTRY)

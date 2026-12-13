@@ -17,6 +17,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- A sweep could free the handle shown by a cell of an `async=true, handle=true` function. The sweep recalculates that cell, but its request goes through the add-in's worker queue, and when the workers were busy it reached Julia only after the sweep had ended. Nothing then marked the handle as in use, unless another cell passed it to Julia. During a sweep, the add-in now sends Julia a quick synchronous `/touch` for such calls, which marks the handle without computing anything. Functions that return handles carry a new `h` flag in the add-in's function table.
+- Handle session tags were fixed when the package was precompiled, so they were the same in every Julia. A handle left in a cell from an earlier Julia could then name a different object instead of being reported as gone. Each Julia now gets its own tag.
 - On Linux, the watchdog could miss LibreOffice's exit: `kill(pid, 0)` also succeeds for a process that has exited but not yet been reaped (a zombie). It now checks `/proc` for that.
 - `install`, `uninstall` and `status` no longer wait forever when LibreOffice's `unopkg` blocks, as it can on Linux and macOS while LibreOffice is using the profile. Each `unopkg` call now has a time limit.
 

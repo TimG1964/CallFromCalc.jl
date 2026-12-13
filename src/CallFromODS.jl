@@ -14,7 +14,7 @@ MIT licence, (c) Philip Swannell); see LICENSE. Each such file says what in its 
 module CallFromODS
 
 using HTTP
-using Random: RandomDevice
+using Random: RandomDevice, randstring
 using Sockets
 using Dates
 using SHA: sha256
@@ -37,5 +37,13 @@ include("UnoidlWriter.jl")
 include("libreoffice.jl")
 include("extension.jl")
 include("precompile.jl")
+
+# HANDLES is made while the package is precompiled, so its session tag would be the same in
+# every Julia: a handle left in a cell from an earlier Julia would then name a different
+# object here, instead of being reported as gone. Give each Julia its own.
+function __init__()
+    SheetBridgeCore.handle_clear!(HANDLES)
+    HANDLES.session = randstring(RandomDevice(), 4)
+end
 
 end

@@ -223,6 +223,13 @@ toyslow(x::Float64) = (sleep(0.5); 2x)
         @test split(rec, '\x1f')[4] == "a"
         expose_to_calc(toymodel; handle=true)
         @test endswith(Core_.exposed_entry(REGISTRY, "JL.toymodel").description, "Returns a handle.")
+        expose_to_calc(toymodel; name="JL.toyasyncmodel", handle=true, async=true)
+        rec = only(filter(r -> startswith(r, "jfJL_1toyasyncmodel"), split(functions_table(), '\x1e')))
+        @test split(rec, '\x1f')[4] == "ah"
+        # each Julia gets its own handle session (not one fixed when the package was precompiled)
+        sessions = Set(readchomp(`$(Base.julia_cmd()) --project=$(pkgdir(CallFromODS)) --startup-file=no -e
+                                   'using CallFromODS; print(CallFromODS.HANDLES.session)'`) for _ in 1:2)
+        @test length(sessions) == 2
         empty!(REGISTRY)
     end
 
@@ -380,6 +387,14 @@ toyslow(x::Float64) = (sleep(0.5); 2x)
             b = HTTP.post("$url/invoke", hdr, encode_call("jlCall", "toyapply", h3, 1.0)).body
             @test b[1] == UInt8('X') && occursin("not found", String(b[6:end]))
             @test inv(mk, 3.0) != h3 && toycount[] == 4                # made again
+            # /touch (the add-in, during a sweep, for an asynchronous handle function): marks the
+            # handle the same call made, without calling the function
+            h5 = inv(mk, 5.0); n5 = toycount[]
+            HTTP.post("$url/sweep-begin", hdr, "")
+            @test HTTP.post("$url/touch", hdr, encode_call(mk, 5.0)).status == 200
+            @test HTTP.post("$url/touch", hdr, encode_call("jfnosuch", 1.0)).status == 200   # ignored
+            HTTP.post("$url/sweep-end", hdr, "")
+            @test toycount[] == n5 && inv(mk, 5.0) == h5 && toycount[] == n5   # kept, not remade
             # asynchronous requests run on the default thread pool, beside other calls
             expose_to_calc(toyslow; async=true)
             ah = [hdr; "X-CallFromODS-Async" => "1"; "X-CallFromODS-NullDate" => "1904-01-01"]

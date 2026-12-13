@@ -131,6 +131,29 @@ function _call_named(name::AbstractString, args, body::AbstractVector{UInt8})
     store_handle!(HANDLES, call_exposed(REGISTRY, name, xs); key)
 end
 
+# During a sweep the add-in sends `/touch` for each call of an asynchronous handle function
+# that Calc recalculates, before it starts (or reuses) the computation. The answer may come
+# from the add-in's cache, or Julia may see the request only after the sweep has ended, so
+# without this the handle the cell shows could be freed. Marks the handle the same call made
+# (by its memo key, as _call_named) and the handles in its arguments; computes nothing.
+function _touch_named(name::AbstractString, args, body::AbstractVector{UInt8})
+    e = exposed_entry(REGISTRY, name)
+    e.handle || return nothing
+    try _resolve(args) catch end   # a freed argument handle: the real call will say so
+    memo_handle(HANDLES, (lowercase(e.name), REGISTRY.version, _nulldate[], sha256(body)))
+    nothing
+end
+
+function srv_touch_inner(body::AbstractVector{UInt8})
+    try
+        method, args = decode_call(body)
+        name = sheet_name_of(method)
+        name === nothing || _touch_named(name, args, body)
+    catch
+    end
+    encode_value(nothing)
+end
+
 """
 `/invoke`: what the add-in sends for every worksheet function: the UNO method's name and the
 visible arguments (a trailing varargs sequence flattened). The method decides what to do, so
@@ -220,6 +243,10 @@ function _handle(req, port)
             # not held up by it.
             async = HTTP.header(req, "X-CallFromODS-Async", "") == "1"
             return _response(async ? fetch(Threads.@spawn :default run()) : run())
+        end
+        if req.target == "/touch"
+            body = _body_bytes(req.body)
+            return _response(with_nulldate(() -> Base.invokelatest(srv_touch_inner, body), nulldate))
         end
         req.target == "/call" && return _response(with_nulldate(() -> Base.invokelatest(srv_call_inner, _body_bytes(req.body)), nulldate))
         req.target == "/eval" && return _response(with_nulldate(() -> Base.invokelatest(srv_eval_inner, String(req.body)), nulldate))
