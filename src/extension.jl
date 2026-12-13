@@ -299,7 +299,7 @@ function install(; startup=nothing, launch::Bool=true, profile=nothing,
     dir = lo.kind === :flatpak ? mkpath(joinpath(homedir(), ".cache", "CallFromODS")) : mktempdir()
     oxt = joinpath(dir, "CallFromODS.oxt")
     build_extension(oxt; platform=lo.platform, library=something(library, native_library(lo.platform)), registry, config)
-    run(`$(lo.unopkg) add --force $(_profile_args(profile)) $oxt`)
+    _unopkg(lo, `add --force $(_profile_args(profile)) $oxt`)
     n = length(registry)
     quiet || @info "CallFromODS installed in $lo" * (n == 0 ? "" : ", with $n named function$(n == 1 ? "" : "s")") *
                    ". Start LibreOffice again to use it."
@@ -325,7 +325,7 @@ register_functions(; kwargs...) = install(; kwargs...)
 Remove the CallFromODS extension from LibreOffice. Close LibreOffice first.
 """
 function uninstall(; profile=nothing, libreoffice::LibreOffice=find_libreoffice(), quiet::Bool=false)
-    run(`$(libreoffice.unopkg) remove $(_profile_args(profile)) $EXTENSION_ID`)
+    _unopkg(libreoffice, `remove $(_profile_args(profile)) $EXTENSION_ID`)
     quiet || @info "CallFromODS removed from $libreoffice."
     nothing
 end
@@ -334,8 +334,11 @@ end
 # read a profile that a running LibreOffice is using, so then look in the profile's package
 # cache instead (each installed extension is unpacked there, with its description.xml).
 function _installed_extension(lo::LibreOffice, profile)
+    # While LibreOffice uses the profile, unopkg fails at once on Windows but may block on Linux
+    # and macOS, hence the short time limit. (Whether some LibreOffice is running is no guide: it
+    # may use another profile, and the package cache keeps a removed extension's files.)
     out = try
-        read(pipeline(`$(lo.unopkg) list $(_profile_args(profile)) $EXTENSION_ID`; stderr=devnull), String)
+        _unopkg(lo, `list $(_profile_args(profile)) $EXTENSION_ID`; timeout=20, capture=true)
     catch
         return _scan_profile(lo, profile)
     end
@@ -344,6 +347,27 @@ function _installed_extension(lo::LibreOffice, profile)
     v === nothing && return nothing
     folder = u === nothing ? nothing : joinpath(_user_profile(lo, profile), "uno_packages", "cache", split(u[1], '/')...)
     (version=VersionNumber(v[1]), folder=folder)
+end
+
+# Run LibreOffice's unopkg with `args`, killing it after `timeout` seconds: it can wait forever
+# for a profile that a running LibreOffice holds. Returns its output if `capture`.
+function _unopkg(lo::LibreOffice, args::Cmd; timeout::Real=300, capture::Bool=false)
+    cmd = `$(lo.unopkg) $args`
+    timedout = Ref(false)
+    p = capture ? open(pipeline(cmd; stderr=devnull)) : run(cmd; wait=false)
+    timer = Timer(timeout) do _
+        process_running(p) && (timedout[] = true; kill(p))
+    end
+    out = try
+        s = capture ? read(p, String) : ""
+        wait(p)
+        s
+    finally
+        close(timer)
+    end
+    timedout[] && error("unopkg did not finish within $timeout s; is LibreOffice running with this profile? ($cmd)")
+    success(p) || error("unopkg failed with exit code $(p.exitcode): $cmd")
+    out
 end
 
 function _scan_profile(lo::LibreOffice, profile)

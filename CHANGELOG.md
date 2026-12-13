@@ -5,6 +5,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+
+- `install`, `uninstall` and `status` no longer wait forever when LibreOffice's `unopkg` blocks, as it can on Linux and macOS while LibreOffice is using the profile. Each `unopkg` call now has a time limit.
+
 ## [0.0.1] - 2026-12-13
 
 The first pre-release. Not yet registered: install with
