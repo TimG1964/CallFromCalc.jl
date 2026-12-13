@@ -32,7 +32,8 @@ for plat in ${@:-$ALL}; do
         *) echo "unknown platform $plat (one of: $ALL $OPTIONAL)" >&2; exit 1 ;;
     esac
     mkdir -p "$HERE/out/$plat"
-    "$ZIG" cc -target "$T" "${COMMON[@]}" "${F[@]}" -o "$(p "$HERE/out/$plat/$LIB")" "$(p "$HERE/callfromods.c")" "${L[@]}"
+    "$ZIG" cc -target "$T" "${COMMON[@]}" "${F[@]}" -o "$(p "$HERE/out/$plat/$LIB")" "$(p "$HERE/callfromods.c")" ${L[@]+"${L[@]}"}   # (bash 3.2, macOS: an empty array is "unbound" under set -u)
     rm -f "$HERE/out/$plat/"*.lib "$HERE/out/$plat/"*.pdb
-    echo "$plat  $(sha256sum "$HERE/out/$plat/$LIB" | cut -c1-16)  $(wc -c < "$HERE/out/$plat/$LIB") bytes"
+    if command -v sha256sum >/dev/null; then H=$(sha256sum "$HERE/out/$plat/$LIB"); else H=$(shasum -a 256 "$HERE/out/$plat/$LIB"); fi
+    echo "$plat  ${H:0:16}  $(wc -c < "$HERE/out/$plat/$LIB" | tr -d " ") bytes"
 done

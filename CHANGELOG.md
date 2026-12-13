@@ -1,0 +1,50 @@
+# Changelog
+
+All notable changes to CallFromODS.jl are recorded here.
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the package uses [Semantic Versioning](https://semver.org/).
+
+## [Unreleased]
+
+## [0.0.1] - 2026-12-13
+
+The first pre-release. Not yet registered: install with
+`Pkg.add(url="https://github.com/TimG1964/CallFromODS.jl", subdir="CallFromODS.jl")`.
+
+Until 1.0, names stored in documents may change, so a document saved now might need its formulas re-entering later. That covers the add-in's implementation name and the function-name mangling.
+
+### Added
+
+- **Worksheet functions**:
+  - `JLEVAL`, `JLCALL` (with `.` for broadcasting), `JL` and `JLLASTERROR`.
+  - `@calc` and `expose_to_calc` expose Julia functions.
+  - `register_functions()` gives them their own names (`=JL.NAME(...)`), with Function Wizard text taken from their docstrings.
+- **Value conversion**:
+  - Numbers, text, empty cells, ranges as vectors and matrices, and array results.
+  - Dates use the document's null date.
+  - Booleans and `CalcError` values (`ERR_NA`, …) can be returned.
+  - Arguments are converted to a method's declared types when the conversion is exact.
+- **`handle=true`** keeps results in Julia as handles such as `jl:Model#3@k3x9`. They are memoised by argument and freed by an automatic sweep (`sweep_handles`, `handle_sweep_threshold`).
+- **`async=true`** computes in the background through `XVolatileResult`, so Calc is not blocked.
+- **Native add-in**: plain C against LibreOffice's binary-UNO interface. It is built with Zig from vendored LibreOffice headers for Julia's Tier 1 platforms (Windows x86-64, Linux x86-64, macOS x86-64 and aarch64). One library serves any set of registered functions.
+- **Extension built in Julia**: the `.oxt` and its UNOIDL type library are generated in Julia, with no SDK, zip tool or Python.
+- **Installing**:
+  - `install`, `uninstall` and `status`.
+  - LibreOffice is found on each platform, including Flatpak, and its own architecture is detected.
+- **Automatic start**:
+  - Julia starts on the first worksheet call, with the user's startup file.
+  - A watchdog stops Julia when LibreOffice exits.
+- **Security**:
+  - The server listens on loopback only and needs the session token from the port file.
+  - It refuses `Origin` headers and checks the `Host` header and the server token.
+  - On Linux and macOS, the port file is readable by its owner only.
+- **Faster start-up**: a PrecompileTools workload.
+
+### Known limitations
+
+- Only Windows has been tested with a real LibreOffice. Linux and macOS are cross-compiled; CI for them is being brought up.
+- There is no `CallFromODS_jll` yet, so the native add-in must be built locally with Zig (`native/build.sh`).
+- With Flatpak LibreOffice, Julia must be started by hand (`serve()`). Snap is not supported.
+- Any document that uses `JLEVAL` or `JLCALL` can run arbitrary Julia code; see `docs/security.md`.
+
+[Unreleased]: https://github.com/TimG1964/CallFromODS.jl/compare/v0.0.1...HEAD
+[0.0.1]: https://github.com/TimG1964/CallFromODS.jl/releases/tag/v0.0.1
