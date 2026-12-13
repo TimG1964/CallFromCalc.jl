@@ -1,0 +1,16 @@
+# Build outputs
+CallFromODS.jl/native/out/
+experiments/*/out/
+*.oxt
+
+# Julia: a package does not commit its manifest
+Manifest.toml
+
+# Python bytecode from the test harnesses
+__pycache__/
+*.pyc
+
+# Editors and OS
+.vscode/
+.DS_Store
+Thumbs.db

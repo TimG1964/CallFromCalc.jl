@@ -1,0 +1,31 @@
+-- 1. register_functions
+   registered in 3.3 s
+-- 2. asynchronous functions
+ok JL.SLOWDOUBLE(21) returns at once, showing #N/A  [ERROR 32767 after 0.09 s]
+ok other Julia calls answer while it runs  [2.0 in 0.51 s]
+ok result arrives  [VALUE 42.0 after 3.0 s more]
+ok a dependent cell updates  [VALUE 43.0]
+ok computed once (no recalculation loop)  [slowcalls = 1.0]
+ok a hard recalculation computes it again  [slowcalls = 2.0]
+ok ... and shows the result again  [VALUE 42.0]
+ok an asynchronous error arrives as text  [STRING '#JULIA: slow failure with x = 7.0 Julia REPL has more details and stacktrace']
+ok an asynchronous array result fills its range  [VALUE 1.0, VALUE 2.0, VALUE 3.0]
+ok 10 at once: entered quickly, all done in well under 10 x 3 s  [entered in 0.00 s, done after 9.1 s more; calls 10.0]
+-- 3. handles
+ok JL.MAKEMODEL(2) shows a handle  [jl:Model#1@Gwzq]
+ok JL.APPLY(E1;5) receives the object  [VALUE 10.0]
+ok recalculating keeps the handle and does not rebuild  [jl:Model#1@Gwzq, made = 1.0]
+ok new arguments give a new handle; dependents follow  [jl:Model#2@Gwzq, F1 VALUE 15.0]
+ok handle text typed in a cell works while the object exists  [VALUE 2.0]
+ok superseded handles are swept (threshold 5)  [made 13.0, now 2.0 handles after 0.0 s; ['2026-12-13 18:26:06 [tid=22808] sweep: recalculated 1 of 1 documents; Julia freed 5 handles']]
+ok live handles survive the sweep  [F1 VALUE 15.0, G1 jl:Model#13@Gwzq]
+ok a freed handle gives a clear error  [#JULIA: ArgumentError: Handle jl:Model#1@Gwzq not found: it has been freed, or Julia has restarted since it was created. Recalculate the cell that made it. Julia REPL has more details and stacktrace]
+ok asking again after a sweep keeps the memoised handle  [jl:Model#2@Gwzq]
+-- 4. async + handle
+ok an asynchronous handle  [jl:Model#14@Gwzq / VALUE 8.0]
+-- 5. closing a document while a computation is pending
+ok (the cell in the second document is pending)  [ERROR 32767]
+ok LibreOffice is still fine
+XX a sweep after a document closed skips it  [['2026-12-13 18:26:18 [tid=12720] sweep: recalculated 2 of 2 documents; Julia freed 0 handles']]
+RESULT: FAIL: ['a sweep after a document closed skips it']
+   LibreOffice exited with code 0

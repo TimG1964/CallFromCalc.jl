@@ -1,0 +1,109 @@
+# CallFromODS.jl
+
+Call Julia from LibreOffice Calc worksheet formulas.
+
+```julia
+using CallFromODS
+
+"""
+    birthday(people, days=365)
+
+The probability that, in a group of people, at least two share a birthday.
+
+# Arguments
+- `people`: the number of people in the group.
+- `days`: the number of days in the year.
+"""
+@calc broadcast=true function birthday(people::Int, days::Int=365)
+    1 - prod((days - k) / days for k in 0:people-1)
+end
+```
+
+In Calc, `=JL.BIRTHDAY(23)` then gives 0.507. The Function Wizard shows the docstring, and `=JL.BIRTHDAY(A1:A10)` broadcasts over a range.
+
+CallFromODS is independent of [CallFromExcel.jl](https://github.com/PGS62/CallFromExcel.jl), but follows its design and adapts parts of its code (MIT licence, © Philip Swannell; each adapted file says which parts). The birthday example is CallFromExcel's.
+
+CallFromODS is released under the MIT licence; see [LICENSE](LICENSE), which also carries CallFromExcel.jl's licence notice.
+
+> **Status: pre-release (0.0.x).** Function names stored in documents, and the extension's identifiers, may still change before 1.0.
+
+## Requirements
+
+- LibreOffice 7.6 or later, installed normally or from Flathub (Snap is not supported).
+- Julia 1.10 or later.
+- Platforms: Windows x86-64, Linux x86-64 (glibc) and macOS (Intel and Apple Silicon). These are Julia's Tier 1 platforms that LibreOffice is built for. So far only Windows has been tested with a real LibreOffice. The Linux and macOS libraries are cross-compiled, and a CI workflow to test them is written but not yet run.
+
+## Installation
+
+```julia
+using Pkg
+Pkg.add(url="https://github.com/TimG1964/CallFromODS.jl", subdir="CallFromODS.jl")   # not yet registered
+```
+
+Until the CallFromODS_jll package is published, the native add-in has to be built with [Zig](https://ziglang.org) 0.17: run `native/build.sh` in the package folder (with Git Bash on Windows). Then close LibreOffice and run:
+
+```julia
+using CallFromODS
+CallFromODS.install(startup="C:/path/to/myfunctions.jl")
+```
+
+`install` finds LibreOffice, builds the extension for LibreOffice's own platform, and installs it with LibreOffice's `unopkg`.
+
+`startup` is a file with your `@calc` definitions. When a worksheet function finds no Julia running, the add-in starts Julia in the active project. That Julia includes this file, serves Calc, and exits when LibreOffice does; Calc waits for it the first time. To start Julia yourself instead, use `install(launch=false)` and run `serve()` in your Julia session. A Flatpak LibreOffice can't start programs outside its sandbox, so with it you always run `serve()` yourself.
+
+`CallFromODS.status()` reports what was found and what is installed. `CallFromODS.uninstall()` removes the extension.
+
+## Using it
+
+| In Calc | Does |
+|---|---|
+| `=JLEVAL("1+1")` | Evaluates Julia code. |
+| `=JLCALL("sum"; A1:B10)` | Calls a Julia function by name, or an expression such as `"x -> 2x"`. A trailing `.` (`"sqrt."`) broadcasts. |
+| `=JL("JL.birthday"; 23)` | Calls a function exposed with `@calc` or `expose_to_calc`, without registering it. |
+| `=JL.BIRTHDAY(23)` | The same, under its own name, after `register_functions()`. |
+| `=JLLASTERROR()` | The last error, with its stack trace. |
+
+- **Registering names.** `register_functions(startup=…)` adds each exposed function to Calc under its own name. Close LibreOffice first and restart it afterwards. You need to register again only when names or arguments change. A changed function body just needs `include`, or Revise.
+- **Arguments** are converted to the types your method declares, where that is exact:
+  - a whole number for an `Int`;
+  - 0 or 1 for a `Bool`;
+  - a date serial number for a `Date` (using the document's null date);
+  - a range for a `Vector` or `Matrix`;
+  - empty cells for `missing`.
+
+  Calc itself has no Boolean or date values; they are numbers with a format.
+- **Results:** numbers, text, `Bool`, `Date`, `missing`/`nothing` (empty), vectors and matrices (as array formulas), and `CalcError` values (`ERR_NA`, …). Any other value shows as its text. An error shows as `#JULIA: <message>`.
+- **`handle=true`** keeps the result in Julia. The cell shows a handle such as `jl:Model#3@k3x9`, and functions given that cell receive the object.
+  - Recalculating with the same arguments returns the same handle.
+  - Calc never says when a cell stops using a handle, so unused handles are freed by an occasional *sweep*: a full recalculation of the documents that use CallFromODS. See `sweep_handles` and `handle_sweep_threshold`.
+- **`async=true`** computes in the background, so Calc stays usable. The cell shows `#N/A` until the result arrives.
+  - Such functions run on another Julia thread, at the same time as other calls, so they must lock any state they share.
+  - Changing `async` needs `register_functions()` and a restart.
+
+## Security
+
+A document that calls `JLEVAL` or `JLCALL` can run any Julia code when it recalculates. LibreOffice's macro security does not cover add-in functions. Treat documents that use CallFromODS like code: see [docs/security.md](../docs/security.md).
+
+## Settings
+
+These are environment variables, read where LibreOffice runs:
+
+| Variable | Meaning | Default |
+|---|---|---|
+| `CALLFROMODS_COMMS_DIR` | Folder of Julia's port file | Set by `install`; otherwise `<temp>/@CallFromODS`, or `~/.cache/CallFromODS` on Linux |
+| `CALLFROMODS_TIMEOUT_MS` | How long a call waits for Julia | 60000 |
+| `CALLFROMODS_CONNECT_TIMEOUT_MS` | How long to wait for a connection to Julia | 500 |
+| `CALLFROMODS_LAUNCH_TIMEOUT_MS` | How long the first call waits for Julia that the add-in starts | 120000 |
+| `CALLFROMODS_ASYNC_THREADS` | How many `async` calls run at once | 4 |
+| `CALLFROMODS_ASYNC_TIMEOUT_MS` | How long an `async` call may take | 3600000 |
+| `CALLFROMODS_LOG` | A log file for the add-in | none |
+
+Julia started by the add-in writes its output to `julia.log` in the comms folder.
+
+## How it works
+
+- A small C add-in (`native/callfromods.c`) uses LibreOffice's binary-UNO C interface, so it involves no C++ ABI and no LibreOffice SDK at build time.
+- It forwards every worksheet function to Julia over a local HTTP connection. The connection is authenticated by a session token in the port file.
+- Julia decides what each function means.
+- The extension's type library and function descriptions are generated in Julia, so registering new functions never rebuilds the add-in.
+- Design notes and test results are in the repository's `docs/` folder.

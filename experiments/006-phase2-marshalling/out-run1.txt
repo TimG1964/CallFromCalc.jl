@@ -1,0 +1,48 @@
+-- 1. JLEVAL regressions
+ok =JLEVAL("1+1") -> VALUE 2.0
+ok =JLEVAL("0.1+0.2") -> VALUE 0.30000000000000004
+ok =JLEVAL("""héllo 世界 😀""") -> STRING 'héllo 世界 😀'
+ok =JLEVAL("true") -> VALUE 1.0
+ok =JLEVAL("nothing") -> STRING ''
+ok =JLEVAL("1/0") -> ERROR 503 #NUM!
+ok =JLEVAL("NaN") -> ERROR 32767 #N/A (NoValue)
+ok =JLEVAL("ERR_VALUE") -> STRING '#JULIA: #VALUE!'
+   =JLEVAL("sqrt(-1)") -> STRING '#JULIA: DomainError with -1.0: sqrt was called with a negative real argument but will only return a complex result if called with a complex argument. Try sqrt(Complex(x)). Julia REPL has more details and stacktrace'
+ok =JLEVAL("f_cfo(x) = 2x; f_cfo(21)") -> VALUE 42.0
+-- 2. JLCALL scalars and ranges
+ok =JLCALL("+";1;2) -> VALUE 3.0
+ok =JLCALL("string";"a";1;"b") -> STRING 'a1.0b'
+ok =JLCALL("x -> 2x";21) -> VALUE 42.0
+   =JLCALL("isnothing";) -> VALUE 1.0
+ok =JLCALL("sum";$Data.A1:A5) -> VALUE 15.0
+ok =JLCALL("sum";$Data.A1:B5) -> VALUE 165.0
+ok =JLCALL("string∘typeof";$Data.A1:A5) -> STRING 'Vector{Float64}'
+ok =JLCALL("string∘typeof";$Data.A1:B5) -> STRING 'Matrix{Float64}'
+ok =JLCALL("string∘typeof";$Data.A1:B1) -> STRING 'Matrix{Float64}'
+ok =JLCALL("string∘typeof";$Data.A1) -> STRING 'Float64'
+   =JLCALL("string∘typeof";$Data.D1:D6) -> STRING 'Vector{Any}'
+   =JLCALL("repr";$Data.D1:D6) -> STRING 'Any["x", 2.0, "", 4.0, "", 1.0]'
+XX =JLCALL("string∘typeof";{1;2;3}) -> STRING 'Matrix{Float64}'   expected STRING 'Vector{Float64}'
+   =JLCALL("string∘typeof";{1\2\3}) -> ERROR 539 
+   =JLCALL("length";$Data.A1:A5;$Data.A1:B5) -> STRING '#JULIA: MethodError: no method matching length(::Vector{Float64}, ::Matrix{Float64}) The function `length` exists, but no method is defined for this combination of argument types. Julia REPL has more details and stacktrace'
+   =JLCALL("nosuchfunction";1) -> STRING '#JULIA: UndefVarError: `nosuchfunction` not defined in `Main` Suggestion: check for spelling errors or missing imports. Julia REPL has more details and stacktrace'
+ok =JLCALL("sqrt.";$Data.A1:A5) -> VALUE 1.0
+-- 3. array results
+ok {=JLEVAL("[1 2; 3 4; 5 6]")} in A1:B3 -> [['VALUE 1.0', 'VALUE 2.0'], ['VALUE 3.0', 'VALUE 4.0'], ['VALUE 5.0', 'VALUE 6.0']]
+ok {=JLEVAL("[""a"", ""b"", ""c""]")} in A1:A3 -> [["STRING 'a'"], ["STRING 'b'"], ["STRING 'c'"]]
+ok {=JLEVAL("Any[1 ""x""; nothing true]")} in A1:B2 -> [['VALUE 1.0', "STRING 'x'"], ["STRING ''", 'VALUE 1.0']]
+XX {=JLEVAL("[1.0, NaN, Inf]")} in A1:A3 -> [['VALUE 1.0'], ['VALUE 0.0'], ['ERROR 503 #NUM!']]   expected [['VALUE 1.0'], ['ERROR 32767 #N/A (NoValue)'], ['ERROR 503 #NUM!']]
+ok {=JLCALL("sqrt.";$Data.A1:A5)} in A1:A5 -> [['VALUE 1.0'], ['VALUE 1.4142135623730951'], ['VALUE 1.7320508075688772'], ['VALUE 2.0'], ['VALUE 2.23606797749979']]
+ok {=JLCALL("x -> 2x";$Data.A1:B5)} in A1:B5 -> [['VALUE 2.0', 'VALUE 20.0'], ['VALUE 4.0', 'VALUE 40.0'], ['VALUE 6.0', 'VALUE 60.0'], ['VALUE 8.0', 'VALUE 80.0'], ['VALUE 10.0', 'VALUE 100.0']]
+ok {=JLEVAL("(1, ""two"")")} in A1:A2 -> [['VALUE 1.0'], ["STRING 'two'"]]
+ok {=JLEVAL("[1 2 3]")} in A1:C1 -> [['VALUE 1.0', 'VALUE 2.0', 'VALUE 3.0']]
+ok {=JLEVAL("[1, 2]")} in A1:A4 -> [['VALUE 1.0'], ['VALUE 2.0'], ['ERROR 32767 #N/A (NoValue)'], ['ERROR 32767 #N/A (NoValue)']]
+-- 4. dates and NullDate
+-- 4a. default null date 1899-12-30
+XX =JLEVAL("Dates.Date(2026,12,13)") -> STRING '#JULIA: UndefVarError: `Dates` not defined in `Main` Suggestion: check for spelling errors or missing imports. Julia REPL has more details and stacktrace'   expected VALUE 46369.0
+XX =JLEVAL("Dates.DateTime(2026,12,13,18)") -> STRING '#JULIA: UndefVarError: `Dates` not defined in `Main` Suggestion: check for spelling errors or missing imports. Julia REPL has more details and stacktrace'   expected VALUE 46369.75
+XX =JLCALL("x -> Dates.Date(1899,12,30) + Dates.Day(x)";$Data.F1) -> STRING '#JULIA: UndefVarError: `Dates` not defined in `Main` Suggestion: check for spelling errors or missing imports. Julia REPL has more details and stacktrace'   expected VALUE 46369.0
+-- 4b. document null date set to 1904-01-01
+XX =JLEVAL("Dates.Date(2026,12,13)") -> STRING '#JULIA: UndefVarError: `Dates` not defined in `Main` Suggestion: check for spelling errors or missing imports. Julia REPL has more details and stacktrace'   expected VALUE 44907.0
+XX =JLEVAL("Dates.Date(1904,1,2)") -> STRING '#JULIA: UndefVarError: `Dates` not defined in `Main` Suggestion: check for spelling errors or missing imports. Julia REPL has more details and stacktrace'   expected VALUE 1.0
+RESULT: FAIL: ['=JLCALL("string∘typeof";{1;2;3})', '{=JLEVAL("[1.0, NaN, Inf]")} in A1:A3', '=JLEVAL("Dates.Date(2026,12,13)")', '=JLEVAL("Dates.DateTime(2026,12,13,18)")', '=JLCALL("x -> Dates.Date(1899,12,30) + Dates.Day(x)";$Data.F1)', '=JLEVAL("Dates.Date(2026,12,13)")', '=JLEVAL("Dates.Date(1904,1,2)")']

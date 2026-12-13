@@ -1,0 +1,43 @@
+-- 1. register_functions
+   registered in 4.8 s
+-- 2. named functions
+ok =JL.BIRTHDAY(23) -> VALUE 0.5072972343239857
+ok =JL.BIRTHDAY(23;366) -> VALUE 0.5063230118194602
+ok =JL.BIRTHDAY(2.5) -> STRING '#JULIA: MethodError: no method matching birthday(::Float64) The function `birthday` exists, but no method is defined for this combination of argument types. Julia REPL has more details and stacktrace'
+ok =JL("JL.birthday";23) -> VALUE 0.5072972343239857
+ok =JL("jl.BIRTHDAY";23) -> VALUE 0.5072972343239857
+ok =JL.WEEKDAY(46369) -> STRING 'Sunday'
+ok =JL.WEEKDAY(DATE(2026;12;14)) -> STRING 'Monday'
+ok =JL.σ($Data.A1:A5) -> VALUE 1.5811388300841898
+ok =JL.NEXTDAY(46369) -> VALUE 46370.0
+ok =JL.COUNTMISSING($Data.D1:D4) -> VALUE 1.0
+ok =JL.UPPER("abc") -> STRING 'ABC'
+XX =JL.GONE(1) -> STRING "#JULIA: ArgumentError: `JL.gone` isn't exposed in this Julia session. Run the code that exposes it (with @calc or expose_to_calc) again. Julia REPL has more details and stacktrace"   expected ~STRING '#JULIA: ArgumentError: `JL.GONE` isn't exposed
+   =JL.BIRTHDAY() -> STRING '#JULIA: MethodError: no method matching birthday(::Nothing) The function `birthday` exists, but no method is defined for this combination of argument types. Julia REPL has more details and stacktrace'
+   =JL.BIRTHDAY(23;365;1) -> ERROR 504 Err:504 param list
+ok =JL.FAILS(7) -> STRING '#JULIA: deliberate failure with x = 7.0 Julia REPL has more details and stacktrace'
+ok =JLLASTERROR() -> has stack trace
+-- 3. array results and broadcasting
+   {=JL.BIRTHDAY($Data.A1:A3*10)} -> as expected
+XX {=JL.COLSUM($Data.A1:B5)} -> [['VALUE 0.11694817771107768', "STRING ''"]]   expected [['VALUE 15.0', 'VALUE 150.0']]
+-- 4. what Calc shows in the Function Wizard
+   JL.BIRTHDAY [category 11]: 'JL.BIRTHDAY'
+      args [('days', '', True), ('arg2', '', True)]
+   JL.WEEKDAY [category 11]: 'JL.WEEKDAY'
+      args [('arg1', '', True)]
+   JL.Σ [category 11]: 'JL.σ'
+      args [('arg1', '', True)]
+   JLEVAL [category 11]: 'JLEVAL'
+      args [('arg1', '', False)]
+   JLCALL [category 11]: 'JLCALL'
+      args [('arguments', '', False), ('arg2', '', True)]
+   JL [category 11]: 'JL'
+      args [('arguments', '', False), ('arg2', '', True)]
+Traceback (most recent call last):
+  File "C:\Users\tim\OneDrive\Documents\Julia\CallFromODS\experiments\007-phase3-registration\driver_registration.py", line 172, in <module>
+    main()
+    ~~~~^^
+  File "C:\Users\tim\OneDrive\Documents\Julia\CallFromODS\experiments\007-phase3-registration\driver_registration.py", line 146, in main
+    args = [(a.Name, a.Description, a.IsOptional) for a in p["Arguments"]]
+                                                           ~^^^^^^^^^^^^^
+TypeError: 'NoneType' object is not iterable

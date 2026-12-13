@@ -1,0 +1,21 @@
+-- 1. register_functions
+   registered in 3.7 s
+-- 2. asynchronous functions
+ok JL.SLOWDOUBLE(21) returns at once, showing #N/A  [ERROR 32767 after 0.15 s]
+ok other Julia calls answer while it runs  [2.0 in 0.50 s]
+ok result arrives  [VALUE 42.0 after 3.1 s more]
+ok a dependent cell updates  [VALUE 43.0]
+ok computed once (no recalculation loop)  [slowcalls = 1.0]
+ok a hard recalculation computes it again  [slowcalls = 2.0]
+ok ... and shows the result again  [VALUE 42.0]
+ok an asynchronous error arrives as text  [STRING '#JULIA: slow failure with x = 7.0 Julia REPL has more details and stacktrace']
+ok an asynchronous array result fills its range  [VALUE 1.0, VALUE 2.0, VALUE 3.0]
+   LibreOffice exited with code 0
+Traceback (most recent call last):
+  File "C:\Users\tim\OneDrive\Documents\Julia\CallFromODS\experiments\008-phase4-handles-async\driver_phase4.py", line 218, in <module>
+    main()
+    ~~~~^^
+  File "C:\Users\tim\OneDrive\Documents\Julia\CallFromODS\experiments\008-phase4-handles-async\driver_phase4.py", line 136, in main
+    cell("D1:D10").setFormulas(tuple(("=JL.SLOWDOUBLE(%d)" % (100 + i),) for i in range(10)))
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^
+AttributeError: setFormulas

@@ -1,0 +1,61 @@
+-- 1. JLEVAL regressions
+ok =JLEVAL("1+1") -> VALUE 2.0
+ok =JLEVAL("0.1+0.2") -> VALUE 0.30000000000000004
+ok =JLEVAL("""héllo 世界 😀""") -> STRING 'héllo 世界 😀'
+ok =JLEVAL("true") -> VALUE 1.0
+ok =JLEVAL("nothing") -> STRING ''
+ok =JLEVAL("1/0") -> ERROR 503 #NUM!
+ok =JLEVAL("NaN") -> ERROR 32767 #N/A (NoValue)
+ok =JLEVAL("ERR_VALUE") -> ERROR 519 #VALUE!
+ok =JLEVAL("ERR_DIV0") -> ERROR 532 #DIV/0!
+   =JLEVAL("sqrt(-1)") -> STRING '#JULIA: DomainError with -1.0: sqrt was called with a negative real argument but will only return a complex result if called with a complex argument. Try sqrt(Complex(x)). Julia REPL has more details and stacktrace'
+ok =JLEVAL("f_cfo(x) = 2x; f_cfo(21)") -> VALUE 42.0
+-- 2. JLCALL scalars and ranges
+ok =JLCALL("+";1;2) -> VALUE 3.0
+ok =JLCALL("string";"a";1;"b") -> STRING 'a1.0b'
+ok =JLCALL("x -> 2x";21) -> VALUE 42.0
+   =JLCALL("isnothing";) -> VALUE 1.0
+ok =JLCALL("sum";$Data.A1:A5) -> VALUE 15.0
+ok =JLCALL("sum";$Data.A1:B5) -> VALUE 165.0
+ok =JLCALL("string∘typeof";$Data.A1:A5) -> STRING 'Vector{Float64}'
+ok =JLCALL("string∘typeof";$Data.A1:B5) -> STRING 'Matrix{Float64}'
+ok =JLCALL("string∘typeof";$Data.A1:B1) -> STRING 'Matrix{Float64}'
+ok =JLCALL("string∘typeof";$Data.A1) -> STRING 'Float64'
+   =JLCALL("string∘typeof";$Data.D1:D6) -> STRING 'Vector{Any}'
+   =JLCALL("repr";$Data.D1:D6) -> STRING 'Any["x", 2.0, "", 4.0, "", 1.0]'
+ok =JLCALL("string∘typeof";{1;2;3}) -> STRING 'Matrix{Float64}'
+ok =JLCALL("string∘typeof";{1|2|3}) -> STRING 'Vector{Float64}'
+   =JLCALL("length";$Data.A1:A5;$Data.A1:B5) -> STRING '#JULIA: MethodError: no method matching length(::Vector{Float64}, ::Matrix{Float64}) The function `length` exists, but no method is defined for this combination of argument types. Julia REPL has more details and stacktrace'
+   =JLCALL("nosuchfunction";1) -> STRING '#JULIA: UndefVarError: `nosuchfunction` not defined in `Main` Suggestion: check for spelling errors or missing imports. Julia REPL has more details and stacktrace'
+ok =JLCALL("sqrt.";$Data.A1:A5) -> VALUE 1.0
+-- 3. array results
+ok {=JLEVAL("[1 2; 3 4; 5 6]")} in A1:B3 -> [['VALUE 1.0', 'VALUE 2.0'], ['VALUE 3.0', 'VALUE 4.0'], ['VALUE 5.0', 'VALUE 6.0']]
+ok {=JLEVAL("[""a"", ""b"", ""c""]")} in A1:A3 -> [["STRING 'a'"], ["STRING 'b'"], ["STRING 'c'"]]
+ok {=JLEVAL("Any[1 ""x""; nothing true]")} in A1:B2 -> [['VALUE 1.0', "STRING 'x'"], ["STRING ''", 'VALUE 1.0']]
+ok {=JLEVAL("[1.0, NaN, Inf]")} in A1:A3 -> [['VALUE 1.0'], ['ERROR 32767 #N/A (NoValue)'], ['ERROR 503 #NUM!']]
+ok {=JLEVAL("Any[ERR_NA, ERR_NUM, ERR_VALUE, ERR_DIV0, NaN]")} in A1:A5 -> [['ERROR 32767 #N/A (NoValue)'], ['ERROR 503 #NUM!'], ['ERROR 519 #VALUE!'], ['ERROR 532 #DIV/0!'], ['ERROR 32767 #N/A (NoValue)']]
+ok {=JLCALL("sqrt.";$Data.A1:A5)} in A1:A5 -> [['VALUE 1.0'], ['VALUE 1.4142135623730951'], ['VALUE 1.7320508075688772'], ['VALUE 2.0'], ['VALUE 2.23606797749979']]
+ok {=JLCALL("x -> 2x";$Data.A1:B5)} in A1:B5 -> [['VALUE 2.0', 'VALUE 20.0'], ['VALUE 4.0', 'VALUE 40.0'], ['VALUE 6.0', 'VALUE 60.0'], ['VALUE 8.0', 'VALUE 80.0'], ['VALUE 10.0', 'VALUE 100.0']]
+ok {=JLEVAL("(1, ""two"")")} in A1:A2 -> [['VALUE 1.0'], ["STRING 'two'"]]
+ok {=JLEVAL("[1 2 3]")} in A1:C1 -> [['VALUE 1.0', 'VALUE 2.0', 'VALUE 3.0']]
+ok {=JLEVAL("[1, 2]")} in A1:A4 -> [['VALUE 1.0'], ['VALUE 2.0'], ['ERROR 32767 #N/A (NoValue)'], ['ERROR 32767 #N/A (NoValue)']]
+-- 4. dates and NullDate
+-- 4a. default null date 1899-12-30
+ok =JLEVAL("Dates.Date(2026,12,13)") -> VALUE 46369.0
+ok =JLEVAL("Dates.DateTime(2026,12,13,18)") -> VALUE 46369.75
+ok =JLCALL("x -> Dates.Date(1899,12,30) + Dates.Day(x)";$Data.F1) -> VALUE 46369.0
+-- 4b. document null date set to 1904-01-01
+ok =JLEVAL("Dates.Date(2026,12,13)") -> VALUE 44907.0
+ok =JLEVAL("Dates.Date(1904,1,2)") -> VALUE 1.0
+-- 5. throughput (calculateAll, best of 3)
+   (filled 1000x1000 in 0.6 s)
+   baseline: empty sheet                               0.1 ms  (1, 0, 0)
+   1000x1000 in -> scalar: JLCALL(sum)                82.9 ms  (87, 86, 83)  cell(0, 0)=VALUE 499999500000.0
+   scalar -> 1000x1000 out: JLEVAL(rand)             830.8 ms  (972, 838, 831)  cell(999, 999)=VALUE 0.02418745998246341
+   1000x1000 round trip: JLCALL(identity)            920.3 ms  (998, 931, 920)  cell(999, 999)=VALUE 999999.0
+   Calc built-in 1000x1000 =range*1 (reference)      763.7 ms  (835, 770, 764)  cell(999, 999)=VALUE 999999.0
+   (filled 100000 in 0.2 s)
+   JLCALL(identity) on 100000 doubles (column)       105.2 ms  (118, 112, 105)  cell(0, 99999)=VALUE 0.08645091978818187
+   (filled 1000000 in 1.5 s)
+   JLCALL(sort) on 1000000 doubles (column)         1191.4 ms  (1815, 1210, 1191)  cell(0, 999999)=VALUE 0.9999993808172972
+RESULT: PASS

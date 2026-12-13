@@ -1,0 +1,28 @@
+/*
+ * Phase 0, experiment 003: binary-UNO C add-in (Zig, MinGW ABI), version 1.
+ *
+ * cTest/cEcho/cVarargs are handled by named code in ctest.c.
+ * Every method whose name starts with "dyn" is handled GENERICALLY: ctest.c
+ * reads the method's parameter and return types from the type description it
+ * receives at call time. XCTest_v2.idl adds a method; the same DLL serves it.
+ */
+#ifndef ORG_JULIALANG_CALLFROMODS_CTEST_XCTEST_IDL
+#define ORG_JULIALANG_CALLFROMODS_CTEST_XCTEST_IDL
+
+#include <com/sun/star/uno/XInterface.idl>
+
+module org { module julialang { module callfromods { module ctest {
+
+interface XCTest : com::sun::star::uno::XInterface
+{
+    double cTest( [in] double x );
+    string cEcho( [in] any x );
+    string cVarargs( [in] string fn, [in] sequence< any > args );
+
+    double dynAlpha( [in] double x );
+    string dynBeta( [in] string s, [in] any x );
+};
+
+}; }; }; };
+
+#endif

@@ -1,0 +1,407 @@
+# Building and installing the LibreOffice extension (.oxt) from Julia.
+#
+# Everything except the native library is generated here: the type library (.rdb, by
+# UnoidlWriter), the .components file, description.xml and META-INF/manifest.xml, zipped by a
+# small store-only zip writer, so no SDK, zip tool or Python is needed.
+
+using .UnoidlWriter
+
+# These names are stored in every .ods file that uses the functions (ODF saves a call to JLEVAL
+# as ORG.CALLFROMODS.CALLFROMODS.JLEVAL), so they are a compatibility contract once released.
+# PROVISIONAL until v1.0. They must match native/callfromods.c.
+const IMPL_NAME = "org.callfromods.CallFromODS"
+const IFACE_NAME = "org.callfromods.XCallFromODS"
+const EXTENSION_ID = "org.callfromods.extension"
+
+"""
+One worksheet function as the extension declares it: UNO method name, display name,
+description, and (UNO parameter name, display name, description) for each visible parameter.
+"""
+struct SheetFunction
+    method::String
+    display::String
+    description::String
+    params::Vector{NTuple{3,String}}
+    unotypes::Vector{String}      # UNO type of each visible parameter
+    flags::String                 # for the add-in: "a" computes asynchronously
+end
+SheetFunction(method, display, description, params, unotypes) =
+    SheetFunction(method, display, description, params, unotypes, "")
+
+"The add-in's own functions."
+function builtin_functions()
+    [SheetFunction("jlEval", "JLEVAL", "Evaluates Julia code in the Julia session running CallFromODS.serve().",
+                   [("expression", "expression", "Julia code, as text.")], ["string"]),
+     SheetFunction("jlCall", "JLCALL", "Calls a Julia function with the given arguments. A function name ending in . broadcasts.",
+                   [("function", "function", "The function: a name such as \"sum\", or an expression such as \"x -> 2x\"."),
+                    ("arguments", "argument", "Numbers, text or ranges.")], ["string", "[]any"]),
+     SheetFunction("jl", "JL", "Calls a function exposed to Calc with @calc or expose_to_calc, by its name, e.g. JL(\"JL.f\"; A1).",
+                   [("name", "name", "The exposed function's Calc name, e.g. \"JL.f\"."),
+                    ("arguments", "argument", "Numbers, text or ranges.")], ["string", "[]any"]),
+     SheetFunction("jlLastError", "JLLASTERROR", "The last error in Julia, with its stack trace.", NTuple{3,String}[], String[])]
+end
+
+"The generated function of an exposed Julia function: every parameter `any`, so trailing ones may be left out."
+function generated_function(e::Exposed)
+    params = [("p" * mangle(a), a, d) for (a, d) in zip(e.argnames, e.fullargdescriptions)]
+    SheetFunction(method_name(e), uppercase(e.name), e.fulldescription, params, fill("any", length(params)),
+                  e.async ? "a" : "")
+end
+
+sheet_functions(registry=REGISTRY) =
+    vcat(builtin_functions(), [generated_function(e) for e in SheetBridgeCore.exposed_list(registry)])
+
+"""
+The add-in's UNO interface: one method per worksheet function. Calc shows each method by the
+display name the add-in gives it (from functions_table). The first parameter, an XPropertySet, is
+hidden: Calc passes the document's properties (for NullDate).
+"""
+function addin_interface(registry=REGISTRY)
+    props = UnoParam("properties", "com.sun.star.beans.XPropertySet")
+    UnoInterface(IFACE_NAME, [UnoMethod(f.method, "any", [props; [UnoParam(p[1], t) for (p, t) in zip(f.params, f.unotypes)]])
+                              for f in sheet_functions(registry)])
+end
+
+"""
+    functions_table(registry=REGISTRY)
+
+The names and descriptions the add-in shows in Calc's Function Wizard, as the file
+`callfromods.functions` next to the native library in the extension. Calc asks the add-in for
+them through XAddIn (it ignores CalcAddIns.xcu for an add-in that implements XAddIn: tested in
+Phase 3), and the add-in reads this file once.
+
+Format (UTF-8): one record per function, records separated by 0x1E, fields by 0x1F: UNO method
+name, display name, description, flags ("a": the add-in computes the result asynchronously),
+then display name and description of each visible parameter.
+"""
+function functions_table(registry=REGISTRY)
+    clean(s) = replace(String(s), '\x1e' => ' ', '\x1f' => ' ')
+    records = map(sheet_functions(registry)) do f
+        fields = [f.method, f.display, f.description, f.flags]
+        for (_, disp, desc) in f.params
+            push!(fields, disp, desc)
+        end
+        join(clean.(fields), '\x1f')
+    end
+    join(records, '\x1e')
+end
+"Julia's own platform, as LibreOffice names platforms (e.g. \"linux_x86_64\")."
+host_platform() = "$(_os_name())_$(Sys.ARCH)"
+
+native_library_name(platform::AbstractString) =
+    startswith(platform, "windows") ? "callfromods.uno.dll" :
+    startswith(platform, "macosx") ? "callfromods.uno.dylib" : "callfromods.uno.so"
+
+"""
+    native_library(platform)
+
+The add-in's native library for LibreOffice `platform`: ENV["CALLFROMODS_NATIVE_LIBRARY"] if
+set, else the one built by native/build.sh in a development checkout. (Released versions will
+take it from the CallFromODS_jll package; see native/build_tarballs.jl.)
+"""
+function native_library(platform::AbstractString)
+    lib = get(ENV, "CALLFROMODS_NATIVE_LIBRARY", "")
+    isempty(lib) || return lib
+    built = joinpath(dirname(@__DIR__), "native", "out", platform, native_library_name(platform))
+    isfile(built) && return built
+    error("No CallFromODS native library for $platform. Build it with native/build.sh (needs Zig), or set ENV[\"CALLFROMODS_NATIVE_LIBRARY\"].")
+end
+
+xml_escape(s) = replace(String(s), "&" => "&amp;", "<" => "&lt;", ">" => "&gt;", "\"" => "&quot;")
+
+function components_xml(lib)
+    """<?xml version="1.0" encoding="UTF-8"?>
+    <components xmlns="http://openoffice.org/2010/uno-components">
+      <component loader="com.sun.star.loader.SharedLibrary" uri="$(xml_escape(lib))">
+        <implementation name="$IMPL_NAME">
+          <service name="com.sun.star.sheet.AddIn"/>
+          <service name="$IMPL_NAME"/>
+        </implementation>
+      </component>
+    </components>
+    """
+end
+
+function description_xml(platform, version)
+    """<?xml version="1.0" encoding="UTF-8"?>
+    <description xmlns="http://openoffice.org/extensions/description/2006"
+                 xmlns:d="http://openoffice.org/extensions/description/2006"
+                 xmlns:xlink="http://www.w3.org/1999/xlink">
+      <identifier value="$EXTENSION_ID"/>
+      <version value="$version"/>
+      <platform value="$platform"/>
+      <display-name>
+        <name lang="en">CallFromODS: call Julia from Calc</name>
+      </display-name>
+      <dependencies>
+        <l:LibreOffice-minimal-version value="7.6" d:name="LibreOffice 7.6"
+            xmlns:l="http://libreoffice.org/extensions/description/2011"/>
+      </dependencies>
+    </description>
+    """
+end
+
+function manifest_xml(platform)
+    """<?xml version="1.0" encoding="UTF-8"?>
+    <manifest:manifest xmlns:manifest="http://openoffice.org/2001/manifest">
+      <manifest:file-entry manifest:media-type="application/vnd.sun.star.uno-typelibrary;type=RDB"
+                           manifest:full-path="callfromods.rdb"/>
+      <manifest:file-entry manifest:media-type="application/vnd.sun.star.uno-components;platform=$platform"
+                           manifest:full-path="callfromods.components"/>
+    </manifest:manifest>
+    """
+end
+
+# ---------------------------------------------------------------- zip (store only)
+
+const CRC_TABLE = let t = Vector{UInt32}(undef, 256)
+    for n in 0:255
+        c = UInt32(n)
+        for _ in 1:8
+            c = isodd(c) ? xor(0xedb88320, c >> 1) : c >> 1
+        end
+        t[n+1] = c
+    end
+    t
+end
+
+function crc32(data::AbstractVector{UInt8})
+    c = 0xffffffff
+    @inbounds for b in data
+        c = xor(CRC_TABLE[(xor(c, b)&0xff)+1], c >> 8)
+    end
+    xor(c, 0xffffffff)
+end
+
+"""
+    zip_bytes(entries)::Vector{UInt8}
+
+A zip archive of `entries` (`name => bytes` pairs), uncompressed, with a fixed timestamp so the
+output depends only on the contents.
+"""
+function zip_bytes(entries)
+    io = IOBuffer()
+    le(v) = write(io, htol(v))
+    central = IOBuffer()
+    cle(v) = write(central, htol(v))
+    for (name, data) in entries
+        name_b = codeunits(String(name))
+        offset = UInt32(position(io))
+        crc = crc32(data)
+        n = UInt32(length(data))
+        le(0x04034b50); le(UInt16(20)); le(UInt16(0)); le(UInt16(0))   # signature, version, flags, stored
+        le(UInt16(0)); le(UInt16(0x0021))                               # time 00:00, date 1980-01-01
+        le(crc); le(n); le(n); le(UInt16(length(name_b))); le(UInt16(0))
+        write(io, name_b); write(io, data)
+        cle(0x02014b50); cle(UInt16(20)); cle(UInt16(20)); cle(UInt16(0)); cle(UInt16(0))
+        cle(UInt16(0)); cle(UInt16(0x0021))
+        cle(crc); cle(n); cle(n); cle(UInt16(length(name_b))); cle(UInt16(0)); cle(UInt16(0))
+        cle(UInt16(0)); cle(UInt16(0)); cle(UInt32(0)); cle(offset)
+        write(central, name_b)
+    end
+    cd_offset = UInt32(position(io))
+    cd = take!(central)
+    write(io, cd)
+    le(0x06054b50); le(UInt16(0)); le(UInt16(0))
+    le(UInt16(length(entries))); le(UInt16(length(entries)))
+    le(UInt32(length(cd))); le(cd_offset); le(UInt16(0))
+    take!(io)
+end
+
+# ---------------------------------------------------------------- build / install
+
+"""
+    build_extension(path; platform, library=native_library(platform), registry=REGISTRY, config="")
+
+Write the CallFromODS extension (.oxt) for LibreOffice `platform` to `path`, around the native
+library `library`, with the add-in's own functions and those exposed in `registry`, and the
+add-in's settings `config` (see `addin_config`).
+"""
+function build_extension(path::AbstractString; platform::AbstractString=host_platform(),
+                         library::AbstractString=native_library(platform), registry=REGISTRY,
+                         config::AbstractString="")
+    isfile(library) || error("Native library not found: $library.")
+    lib = native_library_name(platform)
+    entries = [
+        "META-INF/manifest.xml" => Vector{UInt8}(manifest_xml(platform)),
+        "description.xml" => Vector{UInt8}(description_xml(platform, pkgversion(@__MODULE__))),
+        "callfromods.components" => Vector{UInt8}(components_xml(lib)),
+        "callfromods.rdb" => rdb_bytes([addin_interface(registry)]),
+        "callfromods.functions" => Vector{UInt8}(functions_table(registry)),
+        "callfromods.config" => Vector{UInt8}(config),
+        lib => read(library),
+    ]
+    write(path, zip_bytes(entries))
+    path
+end
+
+"""
+    addin_config(; comms_dir=comms_folder(), launch=String[])
+
+The add-in's settings, as the file `callfromods.config` in the extension (UTF-8, one
+`key=value` per line):
+
+- `comms_dir`: the folder of Julia's port file. The environment variable
+  CALLFROMODS_COMMS_DIR, if set where LibreOffice runs, takes precedence.
+- `launch`: the command (program and arguments, separated by 0x1F) that starts Julia when a
+  worksheet function finds no Julia server; empty: never start Julia.
+"""
+function addin_config(; comms_dir::AbstractString=comms_folder(), launch::AbstractVector=String[])
+    any(s -> occursin(r"[\n\r\x1f]", s), [comms_dir; launch]) && error("Paths can't contain line breaks.")
+    string("comms_dir=", comms_dir, "\n", "launch=", join(launch, '\x1f'), "\n")
+end
+
+"""
+    launch_command(; startup=nothing, project=Base.active_project())
+
+How the add-in starts Julia: this Julia, in `project`'s environment, running
+`CallFromODS.serve_launched(startup)`, which includes the file `startup` (your `@calc`
+definitions), serves, and exits when LibreOffice does.
+"""
+function launch_command(; startup=nothing, project=Base.active_project())
+    julia = joinpath(Sys.BINDIR, Base.julia_exename())
+    code = "using CallFromODS; CallFromODS.serve_launched(" * (startup === nothing ? "nothing" : repr(abspath(startup))) * ")"
+    args = [julia, "--startup-file=no", "-e", code]
+    project === nothing || insert!(args, 2, "--project=" * dirname(project))
+    args
+end
+
+_profile_args(profile) = profile === nothing ? String[] :
+    ["-env:UserInstallation=" * (Sys.iswindows() ? "file:///" : "file://") * replace(abspath(profile), '\\' => '/')]
+
+"""
+    install(; startup=nothing, launch=true, profile=nothing, libreoffice=find_libreoffice(), quiet=false)
+
+Install the CallFromODS extension into LibreOffice (with `unopkg add --force`), with the
+functions exposed so far in this session as named worksheet functions. Close LibreOffice first;
+the extension is used from LibreOffice's next start.
+
+With `launch=true`, a worksheet function that finds no Julia server starts one: this Julia,
+in the active project, including the file `startup` (put your `@calc` definitions there), and
+exiting when LibreOffice does. Calc waits for it (up to CALLFROMODS_LAUNCH_TIMEOUT_MS,
+default 120 s) the first time. With `launch=false`, run `serve()` yourself. A Flatpak
+LibreOffice cannot start programs outside its sandbox, so it never launches Julia.
+
+`profile` selects a LibreOffice user profile folder other than the default (used by tests).
+"""
+function install(; startup=nothing, launch::Bool=true, profile=nothing,
+                 libreoffice::LibreOffice=find_libreoffice(), library=nothing,
+                 registry=REGISTRY, quiet::Bool=false)
+    lo = libreoffice
+    startup === nothing || isfile(startup) || error("The startup file $startup doesn't exist.")
+    if lo.kind === :flatpak && launch
+        quiet || @info "A Flatpak LibreOffice can't start Julia: run `serve()` yourself before using CallFromODS functions."
+        launch = false
+    end
+    libreoffice_running() && @warn "LibreOffice seems to be running: close it, or the change will only apply once it has restarted (and unopkg may fail)."
+    config = addin_config(; launch=launch ? launch_command(; startup) : String[])
+    # A Flatpak LibreOffice sees the home folder but not /tmp, so build there.
+    dir = lo.kind === :flatpak ? mkpath(joinpath(homedir(), ".cache", "CallFromODS")) : mktempdir()
+    oxt = joinpath(dir, "CallFromODS.oxt")
+    build_extension(oxt; platform=lo.platform, library=something(library, native_library(lo.platform)), registry, config)
+    run(`$(lo.unopkg) add --force $(_profile_args(profile)) $oxt`)
+    n = length(registry)
+    quiet || @info "CallFromODS installed in $lo" * (n == 0 ? "" : ", with $n named function$(n == 1 ? "" : "s")") *
+                   ". Start LibreOffice again to use it."
+    nothing
+end
+
+"""
+    register_functions(; kwargs...)
+
+Make the functions exposed with `@calc` or `expose_to_calc` available in Calc under their own
+names (`=JL.F(...)`): reinstalls the extension with them (see [`install`](@ref) for the
+options). Close LibreOffice first, and start it again afterwards. Until then,
+`=JL("JL.f"; ...)` calls them.
+
+Julia must expose the same functions in each session: put the code that does in a file, and
+give it as `startup` so that Julia started by the add-in includes it.
+"""
+register_functions(; kwargs...) = install(; kwargs...)
+
+"""
+    uninstall(; profile=nothing, libreoffice=find_libreoffice())
+
+Remove the CallFromODS extension from LibreOffice. Close LibreOffice first.
+"""
+function uninstall(; profile=nothing, libreoffice::LibreOffice=find_libreoffice(), quiet::Bool=false)
+    run(`$(libreoffice.unopkg) remove $(_profile_args(profile)) $EXTENSION_ID`)
+    quiet || @info "CallFromODS removed from $libreoffice."
+    nothing
+end
+
+# The installed extension, from `unopkg list`: (version, folder) or nothing. unopkg can't
+# read a profile that a running LibreOffice is using, so then look in the profile's package
+# cache instead (each installed extension is unpacked there, with its description.xml).
+function _installed_extension(lo::LibreOffice, profile)
+    out = try
+        read(pipeline(`$(lo.unopkg) list $(_profile_args(profile)) $EXTENSION_ID`; stderr=devnull), String)
+    catch
+        return _scan_profile(lo, profile)
+    end
+    v = match(r"Version:\s*(\S+)", out)
+    u = match(r"URL:\s*vnd\.sun\.star\.expand:\$UNO_USER_PACKAGES_CACHE/(\S+?\.oxt)\s", out)
+    v === nothing && return nothing
+    folder = u === nothing ? nothing : joinpath(_user_profile(lo, profile), "uno_packages", "cache", split(u[1], '/')...)
+    (version=VersionNumber(v[1]), folder=folder)
+end
+
+function _scan_profile(lo::LibreOffice, profile)
+    cache = joinpath(_user_profile(lo, profile), "uno_packages", "cache", "uno_packages")
+    isdir(cache) || return nothing
+    for d in readdir(cache; join=true), oxt in (isdir(d) ? readdir(d; join=true) : String[])
+        desc = joinpath(oxt, "description.xml")
+        isfile(desc) || continue
+        xml = read(desc, String)
+        occursin("identifier value=\"$EXTENSION_ID\"", xml) || continue
+        v = match(r"<version value=\"([^\"]+)\"", xml)
+        v === nothing || return (version=VersionNumber(v[1]), folder=oxt)
+    end
+    nothing
+end
+
+function _user_profile(lo::LibreOffice, profile)
+    profile === nothing || return joinpath(abspath(profile), "user")
+    lo.kind === :flatpak && return joinpath(homedir(), ".var", "app", FLATPAK_ID, "config", "libreoffice", "4", "user")
+    Sys.iswindows() ? joinpath(ENV["APPDATA"], "LibreOffice", "4", "user") :
+    Sys.isapple() ? joinpath(homedir(), "Library", "Application Support", "LibreOffice", "4", "user") :
+    joinpath(get(ENV, "XDG_CONFIG_HOME", joinpath(homedir(), ".config")), "libreoffice", "4", "user")
+end
+
+"""
+    status(; profile=nothing)
+
+Report, and return as a NamedTuple: which LibreOffice was found and for which platform; whether
+a native library for that platform is available; which version of the extension is installed;
+whether it registers the functions exposed in this session; and whether a Julia server is
+running.
+"""
+function status(; profile=nothing, io::IO=stdout)
+    lo = try find_libreoffice() catch e; e end
+    say(ok, s) = (printstyled(io, ok ? "  ✓ " : "  ✗ "; color=ok ? :green : :red); println(io, s))
+    println(io, "CallFromODS ", pkgversion(@__MODULE__))
+    if lo isa Exception
+        say(false, sprint(showerror, lo))
+        return (libreoffice=nothing, library=nothing, installed=nothing, functions_current=false, serving=_server[] !== nothing)
+    end
+    say(true, "$lo")
+    lib = try native_library(lo.platform) catch; nothing end
+    say(lib !== nothing, lib === nothing ? "no native library for $(lo.platform)" : "native library: $lib")
+    inst = _installed_extension(lo, profile)
+    current = false
+    if inst === nothing
+        say(false, "the extension is not installed: run CallFromODS.install()")
+    else
+        same = inst.version == pkgversion(@__MODULE__)
+        say(same, "extension $(inst.version) installed" * (same ? "" : ", but this package is $(pkgversion(@__MODULE__)): run CallFromODS.install()"))
+        f = inst.folder === nothing ? "" : joinpath(inst.folder, "callfromods.functions")
+        if isfile(f)
+            current = read(f, String) == functions_table()
+            say(current, current ? "it registers the $(length(REGISTRY)) functions exposed now" :
+                "it registers different functions from those exposed now: run CallFromODS.register_functions() if that is not intended")
+        end
+    end
+    serving = _server[] !== nothing
+    say(serving, serving ? "serving on port $(_port[])" : "not serving in this session (serve() starts it)")
+    (libreoffice=lo, library=lib, installed=inst, functions_current=current, serving=serving)
+end

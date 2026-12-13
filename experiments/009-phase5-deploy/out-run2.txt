@@ -1,0 +1,21 @@
+-- 1. install
+   installed in 4.8 s
+-- 2. the first call starts Julia
+ok =JL.TWICE(21) starts Julia and answers  [42.0 after 4.7 s]
+ok the stale port file was replaced
+ok Julia's output goes to julia.log in the comms folder
+ok later calls are immediate  [1.0 in 0.01 s]
+-- 3. status()
+   CallFromODS 0.0.1
+     ✓ LibreOffice("C:\\Program Files\\LibreOffice\\program", windows_x86_64)
+     ✓ native library: C:\Users\tim\OneDrive\Documents\Julia\CallFromODS\CallFromODS.jl\native\out\windows_x86_64\callfromods.uno.dll
+     ✓ extension 0.0.1 installed
+     ✓ it registers the 1 functions exposed now
+     ✗ not serving in this session (serve() starts it)
+ok status: installed, same version, functions current
+-- 4. closing LibreOffice stops Julia
+ok Julia stopped (port file removed)  [after 0.5 s]
+ok julia.log says why  [[ Info: LibreOffice (process 16884) has exited: stopping.]
+-- 5. uninstall()
+ok status: not installed
+RESULT: PASS

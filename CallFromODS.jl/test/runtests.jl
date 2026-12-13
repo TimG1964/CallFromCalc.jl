@@ -1,0 +1,404 @@
+using CallFromODS
+using CallFromODS: encode_value, decode_value, encode_failure, encode_call, decode_call, zip_bytes, crc32,
+                   rdb_bytes, addin_interface, session_token, server_token, _nulldate, mangle, demangle,
+                   sheet_functions, functions_table, REGISTRY
+using CallFromODS.SheetBridgeCore
+const Core_ = CallFromODS.SheetBridgeCore
+using Dates
+using HTTP
+using Random
+using Test
+
+# ---------------------------------------------------------------------------------------------
+# A Julia model of the add-in's argument encoder (put_range/put_scalar in native/callfromods.c):
+# Calc passes a range as rows of cells, each a Float64 (numbers, also booleans and dates), a
+# String (text; also every empty cell inside a range) or nothing (an omitted argument).
+function mock_cell(io, x)
+    if x isa Float64
+        write(io, UInt8('D'), x)
+    elseif x isa String
+        write(io, UInt8('S'), UInt32(ncodeunits(x)), x)
+    else
+        write(io, UInt8('E'))
+    end
+end
+function mock_range(m::Matrix)
+    io = IOBuffer()
+    nr, nc = size(m)
+    if nr == 0 || nc == 0
+        write(io, UInt8('E'))
+    elseif nr == 1 && nc == 1
+        mock_cell(io, m[1, 1])
+    else
+        alld = all(x -> x isa Float64, m)
+        write(io, UInt8(nc == 1 ? (alld ? 'V' : 'v') : (alld ? 'M' : 'm')), UInt32(nr))
+        nc > 1 && write(io, UInt32(nc))
+        for c in 1:nc, r in 1:nr
+            alld ? write(io, m[r, c]::Float64) : mock_cell(io, m[r, c])
+        end
+    end
+    take!(io)
+end
+# What Julia should receive for that range.
+expected(m::Matrix) = size(m) == (1, 1) ? m[1, 1] : size(m, 2) == 1 ? map(identity, vec(m)) : map(identity, m)
+
+randcell(rng) = (k = rand(rng, 1:10);
+    k <= 5 ? randn(rng) * 10.0^rand(rng, -5:5) :
+    k <= 7 ? randstring(rng, rand(rng, 0:8)) :
+    k == 8 ? "" :
+    k == 9 ? join(rand(rng, ['a', 'é', '世', '😀', '\0'], rand(rng, 1:4))) : Float64(rand(rng, -3:3)))
+
+isequalish(a, b) = isequal(a, b) && typeof(a) == typeof(b)
+
+# A toy host, to test SheetBridgeCore on its own.
+struct ToyHost <: SheetHost end
+Core_.check_sheet_name(::ToyHost, name, is_default, existing) =
+    startswith(name, "bad") && throw(ArgumentError("bad name"))
+
+"""
+    toyf(x, n=2)
+
+Toy function.
+
+# Arguments
+- `x`: the value.
+- `n`: the power.
+"""
+toyf(x::Real, n::Int=2) = x^n
+toyvec(v::Vector{Float64}) = sum(v)
+const toycount = Ref(0)
+"A toy object for handles."
+struct ToyModel
+    scale::Float64
+end
+toymodel(x::Float64) = (toycount[] += 1; ToyModel(x))
+toyapply(m::ToyModel, x::Float64) = m.scale * x
+toyslow(x::Float64) = (sleep(0.5); 2x)
+
+@testset "CallFromODS" begin
+    @testset "encode scalars" begin
+        @test encode_value(2) == [UInt8('D'); reinterpret(UInt8, [2.0])]
+        @test decode_value(encode_value(0.1)) === 0.1
+        @test decode_value(encode_value(-0.0)) === -0.0
+        @test decode_value(encode_value(Inf)) === Inf
+        @test encode_value(NaN) == UInt8['N', 0x01]
+        @test encode_value(true) == UInt8['B', 0x01]
+        @test decode_value(encode_value("héllo 😀")) == "héllo 😀"
+        @test decode_value(encode_value('x')) == "x"
+        @test decode_value(encode_value(:sym)) == "sym"
+        @test encode_value(nothing) == encode_value(missing) == UInt8['E']
+        @test encode_value(1 // 4) == encode_value(0.25)
+        @test encode_value(ERR_NUM) == UInt8['N', 0x02]
+        @test decode_value(encode_value(String([0x61, 0xff]))) == "a�"
+        @test decode_value(encode_value(1 + 2im)) == "1 + 2im"
+        @test encode_failure("bad") == [UInt8('X'); reinterpret(UInt8, [UInt32(3)]); codeunits("bad")]
+    end
+
+    @testset "dates" begin
+        @test decode_value(encode_value(Date(1899, 12, 31))) == 1.0
+        @test decode_value(encode_value(Date(2026, 12, 13))) == 46369.0
+        @test decode_value(encode_value(DateTime(1899, 12, 31, 6))) == 1.25
+        _nulldate[] = Date(1904, 1, 1)
+        @test decode_value(encode_value(Date(1904, 1, 2))) == 1.0
+        _nulldate[] = Date(1899, 12, 30)
+    end
+
+    @testset "encode arrays" begin
+        @test decode_value(encode_value([1, 2, 3])) == [1.0, 2.0, 3.0]
+        @test decode_value(encode_value(1:3)) isa Vector{Float64}
+        @test decode_value(encode_value([1 2; 3 4])) == [1.0 2.0; 3.0 4.0]
+        @test decode_value(encode_value(["a", "b"])) == ["a", "b"]
+        @test isequal(decode_value(encode_value(Any[1, "a", nothing, true])), Any[1.0, "a", nothing, true])
+        @test decode_value(encode_value((1, "x"))) == Any[1.0, "x"]
+        @test decode_value(encode_value(Float64[])) === nothing
+        @test decode_value(encode_value(fill(7))) == 7.0
+        @test decode_value(encode_value([[1, 2], [3]])) == ["2-element Vector{Int64}:\n 1\n 2", "1-element Vector{Int64}:\n 3"]
+        @test decode_value(encode_value(zeros(2, 2, 2))) isa String
+        @test encode_value([NaN, 1.0])[1] == UInt8('V')   # NaN in a number block: the add-in shows #N/A
+        m = rand(300, 200)
+        @test decode_value(encode_value(m)) == m
+    end
+
+    @testset "property: ranges from Calc (mock add-in encoder)" begin
+        rng = MersenneTwister(2026)
+        for trial in 1:2000
+            nr, nc = rand(rng, 0:6), rand(rng, 0:6)
+            kind = rand(rng, 1:3)
+            m = Matrix{Any}(undef, nr, nc)
+            for i in eachindex(m)
+                m[i] = kind == 1 ? randn(rng) : randcell(rng)
+            end
+            bytes = mock_range(m)
+            got = decode_value(bytes)
+            if nr == 0 || nc == 0
+                @test got === nothing
+            else
+                @test isequalish(got, expected(m))
+            end
+            # a /call request with this range among other arguments
+            io = IOBuffer()
+            write(io, encode_value("f"), UInt32(3), encode_value(1.5), bytes, encode_value("z"))
+            fn, args = decode_call(take!(io))
+            @test fn == "f" && length(args) == 3 && args[1] === 1.5 && args[3] == "z"
+            @test isequal(args[2], got)
+        end
+    end
+
+    @testset "property: results round trip" begin
+        rng = MersenneTwister(62)
+        for trial in 1:2000
+            nr, nc = rand(rng, 1:5), rand(rng, 1:5)
+            x = rand(rng, Bool) ? randn(rng, nr, nc) : [randcell(rng) for _ in 1:nr, _ in 1:nc]
+            x = rand(rng, Bool) ? x : vec(x)
+            @test isequal(decode_value(encode_value(x)), map(identity, x))
+        end
+    end
+
+    @testset "SheetBridgeCore with a toy host" begin
+        r = Registry(ToyHost())
+        msg = expose!(r, toyf)
+        @test startswith(msg, "jl.toyf follows toyf(x::Real, n::Int64)")
+        e = exposed_entry(r, "JL.TOYF")
+        @test e.argnames == ["x", "n"] && e.nrequired == 1
+        @test e.description == "Toy function."
+        @test e.argdescriptions == ["the value.", "Optional. The power."]
+        @test call_exposed(r, "jl.toyf", Any[3.0]) == 9.0
+        @test call_exposed(r, "jl.toyf", Any[3.0, 3.0]) == 27.0        # 3.0 -> Int
+        @test call_exposed(r, "jl.toyf", Any[3.0, nothing]) == 9.0     # omitted trailing argument
+        @test_throws MethodError call_exposed(r, "jl.toyf", Any[3.0, 2.5])
+        @test_throws ArgumentError call_exposed(r, "jl.toyf", Any[1.0, 2.0, 3.0])
+        @test_throws ArgumentError expose!(r, toyf; name="badname")
+        expose!(r, toyf; name="jl.bcast", broadcast=true)
+        @test call_exposed(r, "jl.bcast", Any[[1.0, 2.0], 3.0]) == [1.0, 8.0]
+        @test call_exposed(r, "jl.bcast", Any[[1.0 2.0], [1.0, 2.0]]) == [1.0 2.0; 1.0 4.0]
+        expose!(r, toyvec)
+        @test call_exposed(r, "jl.toyvec", Any[[1.0 2.0]]) == 3.0      # row -> Vector
+        @test call_exposed(r, "jl.toyvec", Any[5.0]) == 5.0            # cell -> Vector
+        @test_throws ArgumentError call_exposed(r, "jl.nosuch", Any[])
+        @test length(r) == 3 && r.version == 3
+        @test tokens_equal("abc", "abc") && !tokens_equal("abc", "abd") && !tokens_equal("", "")
+        @test startswith(friendly_error(ErrorException("boom"); io=devnull, backtrace=[]), "boom Julia REPL")
+        # coercion rules
+        H = ToyHost()
+        @test Core_.coerce_arg(H, Int32, 4.0) === Int32(4)
+        @test Core_.coerce_arg(H, Integer, 4.0) === 4
+        @test Core_.coerce_arg(H, Bool, 1.0) === true
+        @test Core_.coerce_arg(H, Bool, 2.0) === 2.0
+        @test Core_.coerce_arg(H, Symbol, "a") === :a
+        @test Core_.coerce_arg(H, Char, "a") === 'a'
+        @test Core_.coerce_arg(H, Union{Missing,Float64}, nothing) === missing
+        @test Core_.coerce_arg(H, Matrix{Float64}, [1.0, 2.0]) == reshape([1.0, 2.0], 2, 1)
+        @test Core_.coerce_arg(H, Vector{Int}, [1.0, 2.0]) == [1, 2]
+        @test Core_.coerce_arg(H, Int, [1.0, 2.0]) == [1, 2]                # broadcast element-wise
+        @test Core_.coerce_arg(H, Float64, "x") == "x"                      # left for the MethodError
+    end
+
+    @testset "Calc host: names, coercion, generated functions" begin
+        @test demangle(mangle("JL.σ_x2")) == "JL.σ_x2"
+        @test mangle("JL.f_1") == "JL_1f_01"
+        @test occursin(r"^[A-Za-z0-9_]+$", mangle("JL.😀é"))
+        @test !occursin("__", mangle("a__b._"))
+        @test CallFromODS.sheet_name_of("jf" * mangle("JL.ab")) == "JL.ab"
+        empty!(REGISTRY)
+        @test_throws ArgumentError expose_to_calc(toyf; name="A1")
+        @test_throws ArgumentError expose_to_calc(toyf; name="JLEVAL")
+        @test_throws ArgumentError expose_to_calc(toyf; name="1abc")
+        @test_throws ArgumentError expose_to_calc(toyf; volatile=true)
+        expose_to_calc(toyf)
+        @test_throws ArgumentError expose_to_calc(toyvec; name="jl.TOYF")   # case-insensitive clash
+        expose_to_calc(toyvec; name="JL.σ")
+        @eval Main @calc weekday_(d::Dates.Date) = Dates.dayname(d)
+        @test Core_.call_exposed(REGISTRY, "JL.weekday_", Any[46369.0]) == "Sunday"
+        fs = sheet_functions()
+        @test [f.display for f in fs] == ["JLEVAL", "JLCALL", "JL", "JLLASTERROR", "JL.TOYF", "JL.WEEKDAY_", "JL.Σ"]
+        @test fs[5].method == "jfJL_1toyf" && fs[5].params[2] == ("pn", "n", "Optional. The power.")
+        rdb = String(rdb_bytes([addin_interface()]))
+        @test occursin("jfJL_1toyf", rdb) && occursin("jfJL_1_x3c3z", rdb)
+        recs = split(functions_table(), '\x1e')
+        @test length(recs) == 7
+        @test split(recs[5], '\x1f') == ["jfJL_1toyf", "JL.TOYF", "Toy function.", "", "x", "the value.", "n", "Optional. The power."]
+        @test split(recs[4], '\x1f') == ["jlLastError", "JLLASTERROR", "The last error in Julia, with its stack trace.", ""]
+        expose_to_calc(toyf; name="JL.toyasync", async=true)
+        rec = only(filter(r -> startswith(r, "jfJL_1toyasync"), split(functions_table(), '\x1e')))
+        @test split(rec, '\x1f')[4] == "a"
+        expose_to_calc(toymodel; handle=true)
+        @test endswith(Core_.exposed_entry(REGISTRY, "JL.toymodel").description, "Returns a handle.")
+        empty!(REGISTRY)
+    end
+
+    @testset "handle store" begin
+        s = HandleStore(; threshold=3)
+        h1 = store_handle!(s, [1, 2]; key=:a)
+        @test occursin(r"^jl:Array#1@[A-Za-z0-9]{4}$", h1)
+        @test is_handle_text(h1) && !is_handle_text("jl:x") && !is_handle_text(1.0)
+        @test lookup_handle(s, h1) == [1, 2]
+        @test memo_handle(s, :a) == h1 && memo_handle(s, :b) === nothing
+        m = Matrix{Any}(undef, 2, 2); m[1, 1] = h1; m[1, 2] = "x"; m[2, 1] = 2.0; m[2, 2] = ""
+        r = resolve_handles(s, m)
+        @test r[1, 1] == [1, 2] && r[1, 2] == "x" && r[2, 1] == 2.0 && m[1, 1] == h1
+        @test resolve_handles(s, [1.0, 2.0]) == [1.0, 2.0]
+        other = replace(h1, r"@.*" => "@zzzz")
+        @test_throws ArgumentError lookup_handle(s, other)      # another session
+        @test !free_handle!(s, other)
+        h2 = store_handle!(s, ToyModel(2.0); key=:b)
+        @test startswith(h2, "jl:ToyModel#2@")
+        Core_.handle_label(m::ToyModel) = "Toy $(m.scale)"         # cleaned: no spaces
+        @test startswith(store_handle!(s, ToyModel(3.0)), "jl:Toy_3.0#3@")
+        @test handle_count(s) == 3 && size(handle_list(s)) == (4, 2)
+        # mark and sweep: only h1 is asked for during the sweep
+        @test sweep_wanted(s)
+        sweep_begin!(s)
+        @test !sweep_wanted(s)
+        @test memo_handle(s, :a) == h1
+        h4 = store_handle!(s, 4.0)                                 # created during the sweep: kept
+        @test sweep_end!(s) == 2
+        @test handle_count(s) == 2 && lookup_handle(s, h4) == 4.0
+        @test memo_handle(s, :b) === nothing
+        @test_throws ArgumentError lookup_handle(s, h2)
+        @test !sweep_wanted(s)                                     # 2 < max(3, 2*2)
+        store_handle!(s, 5.0); store_handle!(s, 6.0)
+        @test sweep_wanted(s)
+        @test free_handle!(s, h1) && !free_handle!(s, h1)
+        @test handle_clear!(s) == 3 && handle_count(s) == 0
+        # a memo key used again for a new object points at the new one only
+        a = store_handle!(s, 1; key=:k); b = store_handle!(s, 2; key=:k)
+        @test memo_handle(s, :k) == b
+        sweep_begin!(s); memo_handle(s, :k); @test sweep_end!(s) == 1
+    end
+
+    @testset "packaging" begin
+        out = joinpath(pkgdir(CallFromODS), "native", "out")
+        for (plat, arch) in ("windows_x86_64" => "x86_64", "linux_x86_64" => "x86_64",
+                             "macosx_x86_64" => "x86_64", "macosx_aarch64" => "aarch64")
+            f = joinpath(out, plat, CallFromODS.native_library_name(plat))
+            isfile(f) && @test CallFromODS.binary_arch(f) == arch
+        end
+        @test CallFromODS.binary_arch(@__FILE__) === nothing
+        @test CallFromODS.native_library_name("macosx_aarch64") == "callfromods.uno.dylib"
+        withenv("CALLFROMODS_NATIVE_LIBRARY" => "/x/y.so") do
+            @test CallFromODS.native_library("linux_x86_64") == "/x/y.so"
+        end
+        @test_throws ErrorException withenv(() -> CallFromODS.native_library("nowhere_x"), "CALLFROMODS_NATIVE_LIBRARY" => nothing)
+        cfg = CallFromODS.addin_config(; comms_dir="/c d", launch=["julia", "-e", "1"])
+        @test cfg == "comms_dir=/c d\nlaunch=julia\x1f-e\x1f1\n"
+        @test_throws ErrorException CallFromODS.addin_config(; comms_dir="a\nb")
+        cmd = CallFromODS.launch_command(; startup=@__FILE__)
+        @test isfile(cmd[1]) && cmd[end-1] == "-e" && occursin("serve_launched(", cmd[end]) && occursin("runtests.jl", cmd[end])
+        @test any(startswith("--project="), cmd)
+        @test CallFromODS._process_alive(getpid())
+        @test CallFromODS._profile_args("/p") == [Sys.iswindows() ? "-env:UserInstallation=file:///" * replace(abspath("/p"), '\\' => '/') :
+                                                  "-env:UserInstallation=file:///p"]
+        lo = try CallFromODS.find_libreoffice() catch; nothing end
+        if lo !== nothing      # only where LibreOffice is installed
+            @test startswith(lo.platform, CallFromODS._os_name())
+            st = CallFromODS.status(; io=devnull)
+            @test st.libreoffice.program == lo.program && st.libreoffice.platform == lo.platform
+        end
+    end
+
+    @testset "zip" begin
+        @test crc32(codeunits("123456789")) == 0xcbf43926   # the standard check value
+        z = zip_bytes(["a.txt" => Vector{UInt8}("hello"), "d/b.bin" => UInt8[0, 1, 2]])
+        @test z[1:4] == [0x50, 0x4b, 0x03, 0x04]
+        @test z[end-21:end-18] == [0x50, 0x4b, 0x05, 0x06]
+        @test occursin("hello", String(copy(z)))
+    end
+
+    @testset "type library" begin
+        rdb = rdb_bytes([addin_interface()])
+        @test rdb[1:8] == UInt8['U', 'N', 'O', 'I', 'D', 'L', 0xff, 0x00]
+        @test occursin("jlEval", String(copy(rdb)))
+        @test occursin("jlCall", String(copy(rdb)))
+    end
+
+    @testset "server" begin
+        dir = mktempdir()
+        CallFromODS.comms_folder(dir)
+        serve(port=28800)
+        try
+            lines = readlines(joinpath(dir, "Port.txt"))
+            port = parse(Int, lines[1])
+            @test lines[2] == session_token[]
+            @test lines[4] == server_token[]
+            url = "http://127.0.0.1:$port"
+            hdr = ["X-CallFromODS-Token" => session_token[]]
+            r = HTTP.post("$url/eval", hdr, "1+1")
+            @test decode_value(r.body) == 2.0
+            @test HTTP.header(r, "X-CallFromODS-Server") == server_token[]
+            @test decode_value(HTTP.post("$url/eval", hdr, "\"a\" * \"b\"").body) == "ab"
+            @test HTTP.post("$url/eval", hdr, "error(\"boom\")").body[1] == UInt8('X')
+            @test String(HTTP.post("$url/ping", hdr, "").body) == "CallFromODS"
+            # /call
+            @test decode_value(HTTP.post("$url/call", hdr, encode_call("sum", [1.0, 2.0, 3.5])).body) == 6.5
+            @test decode_value(HTTP.post("$url/call", hdr, encode_call("sqrt.", [4.0, 9.0])).body) == [2.0, 3.0]
+            @test decode_value(HTTP.post("$url/call", hdr, encode_call("x -> 2x", 21.0)).body) == 42.0
+            @test HTTP.post("$url/call", hdr, encode_call("nosuchfunction", 1.0)).body[1] == UInt8('X')
+            @test HTTP.post("$url/call", hdr, UInt8[1, 2, 3]).body[1] == UInt8('X')   # malformed request
+            # the document's null date
+            d = HTTP.post("$url/eval", [hdr; "X-CallFromODS-NullDate" => "1904-01-01"], "Dates.Date(1904,1,2)").body
+            @test decode_value(d) == 1.0
+            @test decode_value(HTTP.post("$url/eval", hdr, "Dates.Date(1899,12,31)").body) == 1.0
+            # /invoke: what the add-in sends
+            inv(m, args...) = decode_value(HTTP.post("$url/invoke", hdr, encode_call(m, args...)).body)
+            @test inv("jlEval", "1+1") == 2.0
+            @test inv("jlCall", "+", 1.0, 2.0) == 3.0
+            @test inv("jlCall", "sqrt.", [4.0, 9.0]) == [2.0, 3.0]
+            expose_to_calc(toyf)
+            @test inv("jl", "JL.toyf", 3.0) == 9.0
+            @test inv("jf" * mangle("JL.toyf"), 3.0, nothing) == 9.0
+            b = HTTP.post("$url/invoke", hdr, encode_call("jl", "JL.nosuch")).body
+            @test b[1] == UInt8('X') && occursin("`JL.nosuch` isn't exposed", String(b[6:end]))
+            err = inv("jlLastError")
+            @test startswith(err, "JL(\"JL.nosuch\"; args_from_calc...)") && occursin("isn't exposed", err)
+            @test HTTP.post("$url/invoke", hdr, encode_call("jlEval")).body[1] == UInt8('X')
+            @test HTTP.post("$url/invoke", hdr, encode_call("whatever")).body[1] == UInt8('X')
+            # handles: memoised by the arguments, passed to other functions, swept
+            expose_to_calc(toymodel; handle=true)
+            expose_to_calc(toyapply)
+            toycount[] = 0
+            mk = "jf" * mangle("JL.toymodel")
+            h = inv(mk, 2.0)
+            @test startswith(h, "jl:ToyModel#") || startswith(h, "jl:Toy_2.0#")
+            @test inv(mk, 2.0) == h && toycount[] == 1              # same arguments: same handle
+            @test inv("jl", "JL.toymodel", 2.0) != h                 # another call, another key
+            h3 = inv(mk, 3.0)
+            @test inv("jf" * mangle("JL.toyapply"), h, 5.0) == 10.0
+            @test inv("jlCall", "toyapply", h3, 1.0) == 3.0
+            n0 = handle_count()
+            r = HTTP.post("$url/invoke", hdr, encode_call(mk, 2.0))
+            @test HTTP.header(r, "X-CallFromODS-Sweep", "") == ""
+            sweep_handles()
+            r = HTTP.post("$url/invoke", hdr, encode_call(mk, 2.0))
+            @test HTTP.header(r, "X-CallFromODS-Sweep") == "1"
+            @test String(HTTP.post("$url/sweep-begin", hdr, "").body) != ""
+            @test HTTP.header(HTTP.post("$url/eval", hdr, "1"), "X-CallFromODS-Sweep", "") == ""
+            @test inv(mk, 2.0) == h                                   # "recalculation" asks for h only
+            @test String(HTTP.post("$url/sweep-end", hdr, "").body) == string(n0 - 1)
+            @test handle_count() == 1
+            b = HTTP.post("$url/invoke", hdr, encode_call("jlCall", "toyapply", h3, 1.0)).body
+            @test b[1] == UInt8('X') && occursin("not found", String(b[6:end]))
+            @test inv(mk, 3.0) != h3 && toycount[] == 4                # made again
+            # asynchronous requests run on the default thread pool, beside other calls
+            expose_to_calc(toyslow; async=true)
+            ah = [hdr; "X-CallFromODS-Async" => "1"; "X-CallFromODS-NullDate" => "1904-01-01"]
+            t = @async decode_value(HTTP.post("$url/invoke", ah, encode_call("jf" * mangle("JL.toyslow"), 4.0)).body)
+            sleep(0.1)
+            t0 = time()
+            @test inv("jlEval", "1+1") == 2.0
+            @test time() - t0 < 0.3 || Threads.nthreads(:default) + Threads.nthreads(:interactive) < 2
+            @test fetch(t) == 8.0
+            d = HTTP.post("$url/invoke", ah, encode_call("jlEval", "Dates.Date(1904,1,2)")).body
+            @test decode_value(d) == 1.0                              # null date reaches the other thread
+            empty!(REGISTRY)
+            # refused requests
+            @test HTTP.post("$url/eval", ["X-CallFromODS-Token" => "wrong"], "1"; status_exception=false).status == 409
+            @test HTTP.post("$url/eval", [], "1"; status_exception=false).status == 409
+            @test HTTP.get("$url/eval", hdr; status_exception=false).status == 405
+            @test HTTP.post("$url/eval", [hdr; "Origin" => "http://evil"], "1"; status_exception=false).status == 403
+            @test HTTP.post("$url/nope", hdr, ""; status_exception=false).status == 404
+        finally
+            stop()
+        end
+        @test !isfile(joinpath(dir, "Port.txt"))
+    end
+end

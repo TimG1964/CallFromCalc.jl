@@ -1,0 +1,28 @@
+/*
+ * Phase 0, experiment 003, version 2: identical to v1 plus dynGamma and
+ * dynDelta, which ctest.c was never compiled to know about. The same, unchanged
+ * DLL must serve them (dynamic function set without recompiling).
+ */
+#ifndef ORG_JULIALANG_CALLFROMODS_CTEST_XCTEST_IDL
+#define ORG_JULIALANG_CALLFROMODS_CTEST_XCTEST_IDL
+
+#include <com/sun/star/uno/XInterface.idl>
+
+module org { module julialang { module callfromods { module ctest {
+
+interface XCTest : com::sun::star::uno::XInterface
+{
+    double cTest( [in] double x );
+    string cEcho( [in] any x );
+    string cVarargs( [in] string fn, [in] sequence< any > args );
+
+    double dynAlpha( [in] double x );
+    string dynBeta( [in] string s, [in] any x );
+
+    any dynGamma( [in] any a, [in] any b, [in] double c );
+    string dynDelta( [in] sequence< any > rest );
+};
+
+}; }; }; };
+
+#endif

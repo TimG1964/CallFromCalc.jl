@@ -1,0 +1,98 @@
+# CI for CallFromODS: unit tests on Julia's Tier 1 platforms, and end-to-end tests with a real
+# headless LibreOffice on each OS. The end-to-end harness (experiments/) is test-only Python:
+# LibreOffice's own on Windows and macOS, python3-uno on Linux.
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    name: ${{ matrix.os }} / Julia ${{ matrix.julia }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04,   julia: '1',    platform: linux_x86_64 }
+          - { os: ubuntu-24.04,   julia: '1.10', platform: linux_x86_64 }
+          - { os: windows-latest, julia: '1',    platform: windows_x86_64 }
+          - { os: macos-latest,   julia: '1',    platform: macosx_aarch64 }   # Apple Silicon
+          - { os: macos-15-intel, julia: '1',    platform: macosx_x86_64 }    # Intel (check the label: GitHub retires Intel images)
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: julia-actions/setup-julia@v2
+        with:
+          version: ${{ matrix.julia }}
+      - uses: julia-actions/cache@v2
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.1
+
+      - name: Build the native add-in
+        run: native/build.sh ${{ matrix.platform }}
+        working-directory: CallFromODS.jl
+
+      - name: Unit tests
+        run: julia --project=CallFromODS.jl -e 'using Pkg; Pkg.instantiate(); Pkg.test()'
+
+      # ------------------------------------------------ LibreOffice, for end-to-end tests
+      - name: Install LibreOffice (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libreoffice-calc-nogui python3-uno
+          echo "LO_PROGRAM=/usr/lib/libreoffice/program" >> "$GITHUB_ENV"
+          echo "LO_PYTHON=python3" >> "$GITHUB_ENV"
+      - name: Install LibreOffice (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          brew install --cask libreoffice
+          echo "LO_PROGRAM=/Applications/LibreOffice.app/Contents/MacOS" >> "$GITHUB_ENV"
+          echo "LO_PYTHON=/Applications/LibreOffice.app/Contents/Resources/python" >> "$GITHUB_ENV"
+      - name: Install LibreOffice (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          choco install libreoffice-fresh -y --no-progress
+          echo "LO_PROGRAM=C:/Program Files/LibreOffice/program" >> "$GITHUB_ENV"
+          echo "LO_PYTHON=C:/Program Files/LibreOffice/program/python.exe" >> "$GITHUB_ENV"
+
+      - name: Create a LibreOffice test profile
+        run: |
+          PROFILE="$RUNNER_TEMP/lo-profile"
+          echo "PROFILE=$PROFILE" >> "$GITHUB_ENV"
+          URL="file://$( [ "$RUNNER_OS" = Windows ] && echo "/$(cygpath -m "$PROFILE")" || echo "$PROFILE")"
+          SOFFICE="$LO_PROGRAM/soffice"; [ "$RUNNER_OS" = Windows ] && SOFFICE="$LO_PROGRAM/soffice.exe"
+          "$SOFFICE" "-env:UserInstallation=$URL" --headless --terminate_after_init
+          julia --project=CallFromODS.jl -e 'using CallFromODS; CallFromODS.status()'
+
+      - name: End to end, Phase 3 (named functions)
+        run: |
+          cd experiments/007-phase3-registration
+          "$LO_PYTHON" driver_registration.py "$PROFILE" "$RUNNER_TEMP/comms-007" | tee out-ci.txt
+          grep -q "RESULT: PASS" out-ci.txt
+      - name: End to end, Phase 4 (handles, async)
+        run: |
+          cd experiments/008-phase4-handles-async
+          "$LO_PYTHON" driver_phase4.py "$PROFILE" "$RUNNER_TEMP/comms-008" | tee out-ci.txt
+          grep -q "RESULT: PASS" out-ci.txt
+      - name: End to end, Phase 5 (install, Julia started by the add-in, uninstall)
+        run: |
+          cd experiments/009-phase5-deploy
+          "$LO_PYTHON" driver_deploy.py "$PROFILE" "$RUNNER_TEMP/comms-009" | tee out-ci.txt
+          grep -q "RESULT: PASS" out-ci.txt
+      - name: Upload logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: logs-${{ matrix.os }}-${{ matrix.julia }}
+          path: |
+            experiments/*/out/
+            experiments/*/out-ci.txt
+            ${{ runner.temp }}/comms-*/

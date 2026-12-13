@@ -1,0 +1,54 @@
+/*
+ * Phase 0 probe interface (TEST ONLY - never shipped).
+ *
+ * Each method exists to answer one open question from docs/feasibility-plan.md
+ * section 11.1 about how Calc talks to a spreadsheet add-in. The same interface
+ * will later be implemented natively (C++ and binary-UNO C) so results can be
+ * compared across implementations.
+ */
+#ifndef ORG_JULIALANG_CALLFROMODS_PROBE_XJULIAPROBE_IDL
+#define ORG_JULIALANG_CALLFROMODS_PROBE_XJULIAPROBE_IDL
+
+#include <com/sun/star/uno/XInterface.idl>
+#include <com/sun/star/beans/XPropertySet.idl>
+#include <com/sun/star/sheet/XVolatileResult.idl>
+
+module org { module julialang { module callfromods { module probe {
+
+interface XJuliaProbe : com::sun::star::uno::XInterface
+{
+    /// Describe the UNO value received for one argument (type + value).
+    string probeType( [in] any x );
+
+    /// Describe a range passed by value: dimensions and per-cell types.
+    string probeArray( [in] sequence< sequence< any > > x );
+
+    /// Varargs: a fixed first argument then a trailing sequence<any>.
+    string probeVarargs( [in] string fn, [in] sequence< any > args );
+
+    /// Hidden first argument: Calc supplies the document's property set.
+    string probeDoc( [in] com::sun::star::beans::XPropertySet props, [in] any x );
+
+    /// Return values of different kinds: 0 true, 1 false, 2 void, 3 "", 4 int, 5 NaN.
+    any probeReturn( [in] long kind );
+
+    /// Return a rows x cols array of mixed values (tests array formulas / spilling).
+    sequence< sequence< any > > probeMatrix( [in] long rows, [in] long cols );
+
+    /// Throw different exception kinds to see which Calc error each becomes.
+    double probeRaise( [in] long kind );
+
+    /// Push/async result: logs listener add/remove (handle-lifetime signal) and
+    /// pushes an updated value from a background thread after 2 seconds.
+    com::sun::star::sheet::XVolatileResult probeVolatile( [in] string name );
+
+    /// Returns how many times it has been called (recalculation behaviour).
+    long probeCount( [in] any x );
+
+    /// Exposed under a dotted display name, JL.DOTNAME, to test naming rules.
+    string probeDotName();
+};
+
+}; }; }; };
+
+#endif

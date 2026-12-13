@@ -1,0 +1,46 @@
+/*
+ * Phase 0: native C++ test add-in (experiment 002).
+ *
+ * JLTEST is the Phase 0 success criterion (=JLTEST(1) returns 2). The CPP*
+ * functions repeat the key probes of experiment 001 natively, to tell Calc
+ * behaviour apart from PyUNO behaviour.
+ */
+#ifndef ORG_JULIALANG_CALLFROMODS_JLTEST_XJLTEST_IDL
+#define ORG_JULIALANG_CALLFROMODS_JLTEST_XJLTEST_IDL
+
+#include <com/sun/star/uno/XInterface.idl>
+#include <com/sun/star/beans/XPropertySet.idl>
+#include <com/sun/star/sheet/XVolatileResult.idl>
+
+module org { module julialang { module callfromods { module jltest {
+
+interface XJLTest : com::sun::star::uno::XInterface
+{
+    /// =JLTEST(x) returns x + 1.
+    double jlTest( [in] double x );
+
+    /// UNO type name and value of one argument, as C++ sees it.
+    string cppType( [in] any x );
+
+    /// Dimensions and element types of a by-value range.
+    string cppArray( [in] sequence< sequence< any > > x );
+
+    /// Varargs: fixed first argument then trailing sequence<any>.
+    string cppVarargs( [in] string fn, [in] sequence< any > args );
+
+    /// 0 boolean true, 1 boolean false, 2 void, 3 double 1.0.
+    any cppReturn( [in] long kind );
+
+    /// Push result; logs listener add/remove and pushes from a std::thread after 2 s.
+    com::sun::star::sheet::XVolatileResult cppVolatile( [in] string name );
+
+    /// Calling thread id, and whether it is the thread of the first call.
+    string cppThread( [in] any x );
+
+    /// Document URL via the hidden document-model argument.
+    string cppDocUrl( [in] com::sun::star::beans::XPropertySet doc );
+};
+
+}; }; }; };
+
+#endif

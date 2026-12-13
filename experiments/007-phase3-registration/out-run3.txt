@@ -1,0 +1,54 @@
+-- 1. register_functions
+   registered in 4.1 s
+-- 2. named functions
+ok =JL.BIRTHDAY(23) -> VALUE 0.5072972343239857
+ok =JL.BIRTHDAY(23;366) -> VALUE 0.5063230118194602
+ok =JL.BIRTHDAY(2.5) -> STRING '#JULIA: MethodError: no method matching birthday(::Float64) The function `birthday` exists, but no method is defined for this combination of argument types. Julia REPL has more details and stacktrace'
+ok =JL("JL.birthday";23) -> VALUE 0.5072972343239857
+ok =JL("jl.BIRTHDAY";23) -> VALUE 0.5072972343239857
+ok =JL.WEEKDAY(46369) -> STRING 'Sunday'
+ok =JL.WEEKDAY(DATE(2026;12;14)) -> STRING 'Monday'
+ok =JL.σ($Data.A1:A5) -> VALUE 1.5811388300841898
+ok =JL.NEXTDAY(46369) -> VALUE 46370.0
+ok =JL.COUNTMISSING($Data.D1:D4) -> VALUE 1.0
+ok =JL.UPPER("abc") -> STRING 'ABC'
+ok =JL.GONE(1) -> STRING "#JULIA: ArgumentError: `JL.gone` isn't exposed in this Julia session. Run the code that exposes it (with @calc or expose_to_calc) again. Julia REPL has more details and stacktrace"
+   =JL.BIRTHDAY() -> STRING '#JULIA: MethodError: no method matching birthday(::Nothing) The function `birthday` exists, but no method is defined for this combination of argument types. Julia REPL has more details and stacktrace'
+   =JL.BIRTHDAY(23;365;1) -> ERROR 504 Err:504 param list
+ok =JL.FAILS(7) -> STRING '#JULIA: deliberate failure with x = 7.0 Julia REPL has more details and stacktrace'
+ok =JLLASTERROR() -> has stack trace
+-- 3. array results and broadcasting
+   {=JL.BIRTHDAY($Data.A1:A3*10)} -> as expected
+   {=JL.COLSUM($Data.A1:B5)} -> as expected
+-- 4. what Calc shows in the Function Wizard
+   JL.BIRTHDAY [category 11]: 'The probability that, in a group of people, at least two share a birthday.'
+      args [('people', 'the number of people in the group.', True), ('days', 'Optional. The number of days in the year.', True)]
+   JL.WEEKDAY [category 11]: 'The day of the week of a date, in English.'
+      args [('d', 'a date.', True)]
+   JL.Σ [category 11]: 'Sample standard deviation.'
+      args [('v', '', True)]
+   JLEVAL [category 11]: 'Evaluates Julia code in the Julia session running CallFromODS.serve().'
+      args [('expression', 'Julia code, as text.', False)]
+   JLCALL [category 11]: 'Calls a Julia function with the given arguments. A function name ending in . broadcasts.'
+      args [('function', 'The function: a name such as "sum", or an expression such as "x -> 2x".', False), ('argument', 'Numbers, text or ranges.', True)]
+   JL [category 11]: 'Calls a function exposed to Calc with @calc or expose_to_calc, by its name, e.g. JL("JL.f"; A1).'
+      args [('name', 'The exposed function\'s Calc name, e.g. "JL.f".', False), ('argument', 'Numbers, text or ranges.', True)]
+   JLLASTERROR [category 11]: 'The last error in Julia, with its stack trace.'
+      args []
+ok JL.BIRTHDAY description from docstring -> The probability that, in a group of people, at least two share a birthday.
+ok JL.BIRTHDAY argument names -> ['people', 'days']
+ok JLCALL argument names -> ['function', 'argument']
+-- 5. names stored in the saved file
+    of:=ORG.CALLFROMODS.CALLFROMODS.JFJL_1BIRTHDAY()
+    of:=ORG.CALLFROMODS.CALLFROMODS.JFJL_1BIRTHDAY(2.5)
+    of:=ORG.CALLFROMODS.CALLFROMODS.JFJL_1BIRTHDAY(23)
+    of:=ORG.CALLFROMODS.CALLFROMODS.JFJL_1BIRTHDAY(23;365;1)
+    of:=ORG.CALLFROMODS.CALLFROMODS.JFJL_1BIRTHDAY(23;366)
+    of:=ORG.CALLFROMODS.CALLFROMODS.JFJL_1COLSUM([$Data.A1:.B5])
+    of:=ORG.CALLFROMODS.CALLFROMODS.JFJL_1COUNTMISSING([$Data.D1:.D4])
+    of:=ORG.CALLFROMODS.CALLFROMODS.JFJL_1FAILS(7)
+    of:=ORG.CALLFROMODS.CALLFROMODS.JFJL_1GONE(1)
+    of:=ORG.CALLFROMODS.CALLFROMODS.JFJL_1NEXTDAY(46369)
+    of:=ORG.CALLFROMODS.CALLFROMODS.JFJL_1UPPER("abc")
+    of:=ORG.CALLFROMODS.CALLFROMODS.JFJL_1WEEKDAY(46369)
+RESULT: PASS
