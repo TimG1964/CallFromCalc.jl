@@ -37,7 +37,7 @@ CallFromODS is released under the MIT licence; see [LICENSE](LICENSE), which als
 
 ```julia
 using Pkg
-Pkg.add(url="https://github.com/TimG1964/CallFromODS.jl", subdir="CallFromODS.jl")   # not yet registered
+Pkg.add(url="https://github.com/TimG1964/CallFromODS.jl")   # not yet registered
 ```
 
 Until the CallFromODS_jll package is published, the native add-in has to be built with [Zig](https://ziglang.org) 0.17: run `native/build.sh` in the package folder (with Git Bash on Windows). Then close LibreOffice and run:
@@ -82,7 +82,11 @@ CallFromODS.install(startup="C:/path/to/myfunctions.jl")
 
 ## Security
 
-A document that calls `JLEVAL` or `JLCALL` can run any Julia code when it recalculates. LibreOffice's macro security does not cover add-in functions. Treat documents that use CallFromODS like code: see [docs/security.md](../docs/security.md).
+A document that calls `JLEVAL` or `JLCALL` can run any Julia code when it recalculates. LibreOffice's macro security does not cover add-in functions. Treat documents that use CallFromODS like code, and open them only from sources you trust.
+
+- **Protected:** Julia listens only on 127.0.0.1 and answers only requests that carry the session token from its port file. That file is readable only by you on Linux and macOS, and it lives in your own temp folder on Windows. Requests from web pages are refused (the `Origin` and `Host` headers are checked). The add-in checks that it is talking to the Julia that wrote the port file.
+- **Not protected:** what a document's formulas ask Julia to do. Calc doesn't recalculate on load by default, but any edit or F9 does.
+- **To limit exposure:** with `install(launch=false)`, Julia runs only when you start it. Prefer `@calc` functions over `JLEVAL` in documents you share.
 
 ## Settings
 
@@ -106,4 +110,3 @@ Julia started by the add-in writes its output to `julia.log` in the comms folder
 - It forwards every worksheet function to Julia over a local HTTP connection. The connection is authenticated by a session token in the port file.
 - Julia decides what each function means.
 - The extension's type library and function descriptions are generated in Julia, so registering new functions never rebuilds the add-in.
-- Design notes and test results are in the repository's `docs/` folder.

@@ -1,0 +1,19 @@
+# Dependabot: weekly pull requests for outdated GitHub Actions and Julia package compat bounds.
+# https://docs.github.com/code-security/dependabot/working-with-dependabot/dependabot-options-reference
+version: 2
+updates:
+  - package-ecosystem: "github-actions"
+    directory: "/"            # .github/workflows
+    schedule:
+      interval: "weekly"
+    groups:
+      all-actions:
+        patterns: ["*"]
+
+  - package-ecosystem: "julia"
+    directory: "/"              # Project.toml [compat]
+    schedule:
+      interval: "weekly"
+    groups:
+      all-julia-packages:
+        patterns: ["*"]

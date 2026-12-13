@@ -14,8 +14,7 @@ types.rdb Format". Layout conventions follow `unoidl-write` (depth-first, childr
 in sorted order, every Idx-String de-duplicated), so the output for the same input
 is byte-identical to `unoidl-write`'s when the same banner is used.
 
-Moved here from experiments/004-rdb-writer (where its output is tested byte-for-byte
-against unoidl-write).
+Its output was checked byte-for-byte against unoidl-write's while it was developed.
 """
 module UnoidlWriter
 

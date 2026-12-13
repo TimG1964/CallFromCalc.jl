@@ -2,7 +2,7 @@
     SheetBridgeCore
 
 The parts of CallFromODS that do not depend on the spreadsheet: candidates for a core package
-shared with CallFromExcel.jl (plan §3.2 option 2, §13 contact point 2).
+shared with CallFromExcel.jl, if its author agrees.
 
 Rules for this folder, so that it can be lifted out as a package unchanged:
 - depend only on Julia's standard library (here: Dates, Random);

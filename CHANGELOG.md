@@ -5,6 +5,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Changed
+
+- The repository now holds only the package, at its root: install without `subdir`.
+- CI no longer runs end-to-end tests with real worksheets; it runs the unit tests, then installs the extension into a fresh LibreOffice profile and checks `status()` and `uninstall()`.
+
 ### Fixed
 
 - `install`, `uninstall` and `status` no longer wait forever when LibreOffice's `unopkg` blocks, as it can on Linux and macOS while LibreOffice is using the profile. Each `unopkg` call now has a time limit.
@@ -12,7 +17,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [0.0.1] - 2026-12-13
 
 The first pre-release. Not yet registered: install with
-`Pkg.add(url="https://github.com/TimG1964/CallFromODS.jl", subdir="CallFromODS.jl")`.
+`Pkg.add(url="https://github.com/TimG1964/CallFromODS.jl")`.
 
 Until 1.0, names stored in documents may change, so a document saved now might need its formulas re-entering later. That covers the add-in's implementation name and the function-name mangling.
 
@@ -48,7 +53,7 @@ Until 1.0, names stored in documents may change, so a document saved now might n
 - Only Windows has been tested with a real LibreOffice. Linux and macOS are cross-compiled; CI for them is being brought up.
 - There is no `CallFromODS_jll` yet, so the native add-in must be built locally with Zig (`native/build.sh`).
 - With Flatpak LibreOffice, Julia must be started by hand (`serve()`). Snap is not supported.
-- Any document that uses `JLEVAL` or `JLCALL` can run arbitrary Julia code; see `docs/security.md`.
+- Any document that uses `JLEVAL` or `JLCALL` can run arbitrary Julia code; see the README's Security section.
 
 [Unreleased]: https://github.com/TimG1964/CallFromODS.jl/compare/v0.0.1...HEAD
 [0.0.1]: https://github.com/TimG1964/CallFromODS.jl/releases/tag/v0.0.1

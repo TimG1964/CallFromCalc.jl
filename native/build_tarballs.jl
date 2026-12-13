@@ -16,7 +16,7 @@ sources = [
 ]
 
 script = raw"""
-cd ${WORKSPACE}/srcdir/CallFromODS.jl/CallFromODS.jl/native
+cd ${WORKSPACE}/srcdir/CallFromODS.jl/native
 case ${target} in
     *-mingw*)  lib=callfromods.uno.dll;   flags="-DWNT -DSAL_UNX";                        libs="-lws2_32" ;;
     *-apple-*) lib=callfromods.uno.dylib; flags="-DMACOSX -DUNX -fvisibility=hidden";      libs="" ;;

@@ -1,2 +1,5 @@
 native/out/
 Manifest.toml
+*.oxt
+.vscode/
+.DS_Store

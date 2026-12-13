@@ -1,0 +1,88 @@
+# CI for CallFromODS: on Julia's Tier 1 platforms, build the native add-in, install a real
+# LibreOffice, run the unit tests (which then also check LibreOffice discovery), and check that
+# the extension installs into a fresh LibreOffice profile, is reported by status(), and
+# uninstalls.
+name: CI
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: ${{ matrix.os }} / Julia ${{ matrix.julia }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04,   julia: '1',    platform: linux_x86_64 }
+          - { os: ubuntu-24.04,   julia: '1.10', platform: linux_x86_64 }
+          - { os: windows-latest, julia: '1',    platform: windows_x86_64 }
+          - { os: macos-latest,   julia: '1',    platform: macosx_aarch64 }   # Apple Silicon
+          - { os: macos-15-intel, julia: '1',    platform: macosx_x86_64 }    # Intel: GitHub retires these runners in 2027
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - uses: julia-actions/setup-julia@v3
+        with:
+          version: ${{ matrix.julia }}
+      - uses: julia-actions/cache@v3
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.1
+
+      - name: Build the native add-in
+        run: native/build.sh ${{ matrix.platform }}
+
+      - name: Install LibreOffice (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libreoffice-calc-nogui
+          echo "LO_PROGRAM=/usr/lib/libreoffice/program" >> "$GITHUB_ENV"
+      - name: Install LibreOffice (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          brew install --cask libreoffice
+          echo "LO_PROGRAM=/Applications/LibreOffice.app/Contents/MacOS" >> "$GITHUB_ENV"
+      - name: Install LibreOffice (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          choco install libreoffice-fresh -y --no-progress
+          echo "LO_PROGRAM=C:/Program Files/LibreOffice/program" >> "$GITHUB_ENV"
+
+      - name: Unit tests
+        timeout-minutes: 20
+        run: julia --project=. -e 'using Pkg; Pkg.instantiate(); Pkg.test()'
+
+      - name: Create a LibreOffice test profile
+        timeout-minutes: 10
+        run: |
+          PROFILE="$RUNNER_TEMP/lo-profile"
+          echo "PROFILE=$PROFILE" >> "$GITHUB_ENV"
+          URL="file://$( [ "$RUNNER_OS" = Windows ] && echo "/$(cygpath -m "$PROFILE")" || echo "$PROFILE")"
+          SOFFICE="$LO_PROGRAM/soffice"; [ "$RUNNER_OS" = Windows ] && SOFFICE="$LO_PROGRAM/soffice.exe"
+          "$SOFFICE" "-env:UserInstallation=$URL" --headless --terminate_after_init
+
+      - name: Install, status and uninstall
+        timeout-minutes: 10
+        run: |
+          julia --project=. -e '
+            using CallFromODS, Test
+            profile = ENV["PROFILE"]
+            @calc twice(x::Float64) = 2x
+            install(; profile)
+            s = status(; profile)
+            @test s.installed !== nothing && s.functions_current
+            uninstall(; profile)
+            @test status(; profile).installed === nothing'
