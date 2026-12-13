@@ -26,11 +26,11 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v4
-      - uses: julia-actions/setup-julia@v2
+      - uses: actions/checkout@v7
+      - uses: julia-actions/setup-julia@v3
         with:
           version: ${{ matrix.julia }}
-      - uses: julia-actions/cache@v2
+      - uses: julia-actions/cache@v3
       - uses: mlugg/setup-zig@v2
         with:
           version: 0.17.1
@@ -89,7 +89,7 @@ jobs:
           grep -q "RESULT: PASS" out-ci.txt
       - name: Upload logs
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: logs-${{ matrix.os }}-${{ matrix.julia }}
           path: |
