@@ -23,7 +23,7 @@ export SheetHost, Registry, Exposed, friendly_error, tokens_equal,
        expose!, exposed_entry, exposed_list, call_exposed, coerce_args,
        HandleStore, handle_label, store_handle!, memo_handle, lookup_handle, resolve_handles,
        is_handle_text, free_handle!, handle_count, handle_list, handle_clear!,
-       sweep_wanted, sweep_begin!, sweep_end!
+       sweep_wanted, sweep_begin!, sweep_end!, sweep_abort!
 
 include("util.jl")
 include("hosts.jl")

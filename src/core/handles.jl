@@ -217,3 +217,11 @@ function sweep_end!(s::HandleStore)
         length(dead)
     end
 end
+
+"""
+    sweep_abort!(s)
+
+End a sweep without freeing anything: for a host that could not make every formula ask in
+time. Handles asked for meanwhile stay marked.
+"""
+sweep_abort!(s::HandleStore) = @lock s.lock (s.sweeping = false; nothing)

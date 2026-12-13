@@ -15,7 +15,7 @@
 using .SheetBridgeCore: SheetBridgeCore, SheetHost, Registry, Exposed, expose!, exposed_list,
                         call_exposed, exposed_entry, methods_before, methods_now, def_signature,
                         expose_defined!, HandleStore, handle_label, store_handle!, memo_handle,
-                        resolve_handles, sweep_wanted, sweep_begin!, sweep_end!, handle_count,
+                        resolve_handles, sweep_wanted, sweep_begin!, sweep_end!, sweep_abort!, handle_count,
                         handle_list
 
 struct CalcHost <: SheetHost end

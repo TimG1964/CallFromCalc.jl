@@ -230,6 +230,10 @@ function _handle(req, port)
             freed = sweep_end!(HANDLES)
             _show_results[] && @info "CallFromODS freed $freed handles; $(handle_count()) remain."
             return _text_response(string(freed))
+        elseif req.target == "/sweep-abort"
+            sweep_abort!(HANDLES)
+            _show_results[] && @info "CallFromODS abandoned a sweep: asynchronous calls were still queued."
+            return _text_response("0")
         end
         _text_response("Unknown CallFromODS endpoint $(req.target)"; status=404)
     catch e

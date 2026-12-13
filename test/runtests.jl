@@ -264,6 +264,8 @@ toyslow(x::Float64) = (sleep(0.5); 2x)
         a = store_handle!(s, 1; key=:k); b = store_handle!(s, 2; key=:k)
         @test memo_handle(s, :k) == b
         sweep_begin!(s); memo_handle(s, :k); @test sweep_end!(s) == 1
+        n = handle_count(s); sweep_begin!(s); @test sweep_abort!(s) === nothing
+        @test handle_count(s) == n && sweep_end!(s) == 0            # aborted: nothing freed, not sweeping
     end
 
     @testset "packaging" begin

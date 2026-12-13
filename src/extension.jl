@@ -350,23 +350,34 @@ function _installed_extension(lo::LibreOffice, profile)
 end
 
 # Run LibreOffice's unopkg with `args`, killing it after `timeout` seconds: it can wait forever
-# for a profile that a running LibreOffice holds. Returns its output if `capture`.
+# for a profile that a running LibreOffice holds. Returns its output if `capture`. The output
+# goes to a file, not a pipe: on Linux and macOS `unopkg` is a launcher for unopkg.bin, which
+# can outlive a killed launcher and would hold a pipe open, so reading it would never end.
 function _unopkg(lo::LibreOffice, args::Cmd; timeout::Real=300, capture::Bool=false)
     cmd = `$(lo.unopkg) $args`
     timedout = Ref(false)
-    p = capture ? open(pipeline(cmd; stderr=devnull)) : run(cmd; wait=false)
-    timer = Timer(timeout) do _
-        process_running(p) && (timedout[] = true; kill(p))
-    end
+    path, io = mktemp()
     out = try
-        s = capture ? read(p, String) : ""
-        wait(p)
+        # Never the caller's stdout either: it may be a pipe that someone reads to the end.
+        p = run(pipeline(cmd; stdout=io, stderr=capture ? devnull : io); wait=false)
+        timer = Timer(timeout) do _
+            process_running(p) && (timedout[] = true; kill(p, Base.SIGKILL))
+        end
+        try
+            wait(p)
+        finally
+            close(timer)
+        end
+        close(io)
+        s = read(path, String)
+        capture || print(s)
+        timedout[] && error("unopkg did not finish within $timeout s; is LibreOffice running with this profile? ($cmd)")
+        success(p) || error("unopkg failed with exit code $(p.exitcode): $cmd")
         s
     finally
-        close(timer)
+        isopen(io) && close(io)
+        try rm(path; force=true) catch end   # a leftover unopkg.bin may still hold it (Windows)
     end
-    timedout[] && error("unopkg did not finish within $timeout s; is LibreOffice running with this profile? ($cmd)")
-    success(p) || error("unopkg failed with exit code $(p.exitcode): $cmd")
     out
 end
 
