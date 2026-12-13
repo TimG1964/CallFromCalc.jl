@@ -1,0 +1,363 @@
+# The local HTTP server that the Calc add-in talks to.
+#
+# Provenance: adapted from CallFromExcel.jl's src/comms.jl (MIT, (c) Philip Swannell):
+# start_server, _reject_request, warm_up and the port-file scheme (friendly_error and
+# tokens_equal moved to core/util.jl). Differences, deliberate:
+#   * Header names are X-CallFromODS-Token / X-CallFromODS-Server.
+#   * One port file per user (<comms folder>/Port.txt), not one per host process: in Phase 1
+#     the user starts the server from the REPL, and Julia does not know LibreOffice's PID.
+#   * Endpoints /invoke (what the add-in uses), /eval, /call (for debugging) and /ping; requests and replies use the binary codec in codec.jl.
+#
+# Port file, one item per line: port, session token, package version, server token.
+# The add-in sends the session token with every request (so only someone who can read the
+# user's temp folder can call Julia) and checks the server token in every reply (so a
+# different program that later takes over the port is not believed).
+
+const _server = Ref{Any}(nothing)
+const _port = Ref(0)
+const session_token = Ref("")
+const server_token = Ref("")
+const _show_results = Ref(false)
+const _atexit_registered = Ref(false)
+const commsfolder = Ref("")
+
+"""
+    comms_folder()::String
+
+The folder holding the port file: `ENV["CALLFROMODS_COMMS_DIR"]` if set, else
+`@CallFromODS` in the temp folder on Windows and macOS, and `~/.cache/CallFromODS` on Linux
+(which a Flatpak LibreOffice can see, unlike /tmp). `install()` writes it into the add-in's
+settings; without them, the add-in uses the same rule.
+"""
+function comms_folder()
+    isempty(commsfolder[]) || return commsfolder[]
+    d = get(ENV, "CALLFROMODS_COMMS_DIR", "")
+    isempty(d) || return d
+    Sys.islinux() ? joinpath(homedir(), ".cache", "CallFromODS") : joinpath(tempdir(), "@CallFromODS")
+end
+comms_folder(folder::AbstractString) = (commsfolder[] = String(folder))
+
+portfile() = joinpath(comms_folder(), "Port.txt")
+
+last_question = ""
+last_answer = nothing
+args_from_calc = Any[]
+const _last_error = Ref("No error in this Julia session yet.")
+
+function encode_result(x)
+    try
+        encode_value(x)
+    catch e
+        encode_failure("Result could not be encoded for Calc: " * friendly_error(e))
+    end
+end
+
+function _show_question(q)
+    _show_results[] || return
+    printstyled("question> ", color=:green)
+    println(q)
+end
+
+function _show_answer(a)
+    _show_results[] || return
+    printstyled("answer> ", color=:green)
+    try
+        display(a)
+    catch
+    end
+    println()
+end
+
+"""
+    _answer(question, compute)
+
+Run `compute()`, recording `question` (as the REPL could repeat it) and the answer in
+`last_question` and `last_answer`, and return the encoded reply. An error is printed in full
+in the REPL, kept for `=JLLASTERROR()`, and returned as a one-line failure.
+"""
+function _answer(question::AbstractString, compute)
+    global last_question = String(question)
+    _show_question(question)
+    global last_answer = try
+        compute()
+    catch e
+        bt = catch_backtrace()
+        _last_error[] = string(question, "\n\n", SheetBridgeCore.full_error(e, bt))
+        printstyled("Error in: ", color=:red)
+        println(question, "  (arguments in CallFromODS.args_from_calc)")
+        return encode_failure(friendly_error(e; backtrace=bt))
+    end
+    _show_answer(last_answer)
+    Base.invokelatest(encode_result, last_answer)
+end
+
+_eval(expression::AbstractString) = Main.eval(Meta.parseall(expression))
+
+# JLCALL: the function named (or the expression given) by fn_name; a trailing "." broadcasts,
+# as in CallFromExcel. invokelatest: evaluating fn_name can itself define a method ("x -> 2x").
+function _call(fn_name::AbstractString, args)
+    broadcasting = endswith(fn_name, ".")
+    f = Main.eval(Meta.parse(broadcasting ? chop(fn_name) : fn_name))
+    broadcasting ? Base.invokelatest(broadcast, f, args...) : Base.invokelatest(f, args...)
+end
+
+"`/eval`: evaluate `expression` in `Main`."
+srv_eval_inner(expression::String)::Vector{UInt8} = _answer(expression, () -> _eval(expression))
+
+"`/call`: call a function by name (`S name`, `u32 n`, n values)."
+function srv_call_inner(body::AbstractVector{UInt8})::Vector{UInt8}
+    fn, args = try
+        decode_call(body)
+    catch e
+        return encode_failure(friendly_error(e))
+    end
+    global args_from_calc = args
+    _answer("$fn(args_from_calc...)", () -> _call(fn, args))
+end
+
+_resolve(args) = Any[resolve_handles(HANDLES, a) for a in args]
+
+# A function exposed with handle=true returns its result's handle, remembered by the call (the
+# request body, which holds the function and its arguments, and the null date) so that
+# recalculating with the same arguments returns the same handle. The arguments are looked up
+# first even then: that marks handles they refer to as in use (see sweep_begin!).
+function _call_named(name::AbstractString, args, body::AbstractVector{UInt8})
+    e = exposed_entry(REGISTRY, name)
+    xs = _resolve(args)
+    e.handle || return call_exposed(REGISTRY, name, xs)
+    key = (lowercase(e.name), REGISTRY.version, _nulldate[], sha256(body))
+    h = memo_handle(HANDLES, key)
+    h === nothing || return h
+    store_handle!(HANDLES, call_exposed(REGISTRY, name, xs); key)
+end
+
+"""
+`/invoke`: what the add-in sends for every worksheet function: the UNO method's name and the
+visible arguments (a trailing varargs sequence flattened). The method decides what to do, so
+the native add-in never needs to know what a function means.
+"""
+function srv_invoke_inner(body::AbstractVector{UInt8})::Vector{UInt8}
+    method, args = try
+        decode_call(body)
+    catch e
+        return encode_failure(friendly_error(e))
+    end
+    global args_from_calc = args[2:end]
+    if method == "jlEval"
+        expr = _string_arg(args, "JLEVAL", "an expression")
+        expr isa String || return expr
+        global args_from_calc = Any[]
+        return _answer(expr, () -> _eval(expr))
+    elseif method == "jlCall"
+        fn = _string_arg(args, "JLCALL", "a function name")
+        fn isa String || return fn
+        return _answer("$fn(args_from_calc...)", () -> _call(fn, _resolve(args_from_calc)))
+    elseif method == "jl"
+        name = _string_arg(args, "JL", "the name of an exposed function")
+        name isa String || return name
+        return _answer("JL(\"$name\"; args_from_calc...)", () -> _call_named(name, args_from_calc, body))
+    elseif method == "jlLastError"
+        return encode_value(_last_error[])
+    end
+    name = sheet_name_of(method)
+    name === nothing && return encode_failure("This version of CallFromODS doesn't know the worksheet function $method. Are the add-in and the Julia package the same version?")
+    global args_from_calc = args
+    _answer("$name(args_from_calc...)", () -> _call_named(name, args, body))
+end
+
+function _string_arg(args, fn, what)
+    (!isempty(args) && args[1] isa String && !isempty(args[1])) && return args[1]
+    encode_failure("$fn needs $what, as text, as its first argument.")
+end
+
+# "yyyy-mm-dd" from the add-in; anything else means Calc's default, 1899-12-30.
+const _DEFAULT_NULLDATE = Date(1899, 12, 30)
+_parse_nulldate(s::AbstractString) =
+    (isempty(s) || s == "1899-12-30") ? _DEFAULT_NULLDATE : something(tryparse(Date, s), _DEFAULT_NULLDATE)
+
+
+function _reject_request(req, port::Integer)
+    req.method == "POST" || return HTTP.Response(405, "CallFromODS accepts only POST requests")
+    HTTP.hasheader(req, "Origin") &&
+        return HTTP.Response(403, "CallFromODS does not accept requests from web pages")
+    HTTP.header(req, "Host") in ("127.0.0.1", "127.0.0.1:$port", "localhost", "localhost:$port") ||
+        return HTTP.Response(403, "CallFromODS accepts only requests addressed to 127.0.0.1")
+    tokens_equal(HTTP.header(req, "X-CallFromODS-Token"), session_token[]) ||
+        return HTTP.Response(409, "Request refused: wrong or missing session token")
+    nothing
+end
+
+# X-CallFromODS-Sweep asks the add-in to start a handle sweep (see sweep_handles).
+function _response(body::Vector{UInt8}; status=200)
+    headers = ["Content-Type" => "application/octet-stream", "Content-Length" => string(length(body)),
+               "X-CallFromODS-Server" => server_token[]]
+    _want_sweep() && push!(headers, "X-CallFromODS-Sweep" => "1")
+    HTTP.Response(status, headers, body)
+end
+_text_response(s::String; status=200) = HTTP.Response(status,
+    ["Content-Type" => "text/plain; charset=utf-8", "Content-Length" => string(ncodeunits(s)),
+     "X-CallFromODS-Server" => server_token[]], s)
+
+# The request body as bytes: a Vector{UInt8} in HTTP.jl 1, an HTTP.BytesBody (whose bytes are
+# in its `data` field) in HTTP.jl 2. String(body) works for any body, at the cost of a copy.
+_body_bytes(b::AbstractVector{UInt8}) = b
+_body_bytes(b) = (d = hasproperty(b, :data) ? getproperty(b, :data) : nothing;
+                  d isa AbstractVector{UInt8} ? d : Vector{UInt8}(String(b)))
+
+function _handle(req, port)
+    rejection = _reject_request(req, port)
+    rejection === nothing || return rejection
+    req.target == "/ping" && return _text_response("CallFromODS")
+    try
+        nulldate = _parse_nulldate(HTTP.header(req, "X-CallFromODS-NullDate", ""))
+        # invokelatest: a kept-alive connection is served by one long-running task, whose world
+        # age would otherwise hide functions defined by earlier requests.
+        if req.target == "/invoke"
+            body = _body_bytes(req.body)
+            run() = with_nulldate(() -> Base.invokelatest(srv_invoke_inner, body), nulldate)
+            # An asynchronous function (the add-in's worker threads) runs on the default thread
+            # pool, so this interactive-pool handler, and the calls Calc makes meanwhile, are
+            # not held up by it.
+            async = HTTP.header(req, "X-CallFromODS-Async", "") == "1"
+            return _response(async ? fetch(Threads.@spawn :default run()) : run())
+        end
+        req.target == "/call" && return _response(with_nulldate(() -> Base.invokelatest(srv_call_inner, _body_bytes(req.body)), nulldate))
+        req.target == "/eval" && return _response(with_nulldate(() -> Base.invokelatest(srv_eval_inner, String(req.body)), nulldate))
+        if req.target == "/sweep-begin"
+            _sweep_requested[] = false
+            return _text_response(string(sweep_begin!(HANDLES)))
+        elseif req.target == "/sweep-end"
+            freed = sweep_end!(HANDLES)
+            _show_results[] && @info "CallFromODS freed $freed handles; $(handle_count()) remain."
+            return _text_response(string(freed))
+        end
+        _text_response("Unknown CallFromODS endpoint $(req.target)"; status=404)
+    catch e
+        _text_response(sprint(showerror, e); status=500)
+    end
+end
+
+# The first request compiles the handler; do that before the port file says we are ready.
+function warm_up(port::Integer)
+    try
+        sock = Sockets.connect(ip"127.0.0.1", port)
+        try
+            write(sock, "POST /ping HTTP/1.1\r\nHost: 127.0.0.1\r\nX-CallFromODS-Token: $(session_token[])\r\n" *
+                        "Content-Length: 0\r\nConnection: close\r\n\r\n")
+            readline(sock)
+        finally
+            close(sock)
+        end
+    catch
+    end
+    nothing
+end
+
+"""
+    serve(; port=2800, show_results=false)
+
+Start the server that the CallFromODS Calc add-in calls, on the first free port from `port`,
+and write the port file. Calling it again restarts the server with new tokens.
+`show_results=true` echoes each expression and its result in the REPL.
+"""
+function serve(; port::Integer=2800, show_results::Bool=false)
+    stop()
+    _show_results[] = show_results
+    session_token[] = bytes2hex(rand(RandomDevice(), UInt8, 16))
+    server_token[] = bytes2hex(rand(RandomDevice(), UInt8, 16))
+    p = port
+    while true
+        try
+            bound = p
+            _server[] = HTTP.serve!(req -> _handle(req, bound), "127.0.0.1", p; verbose=false)
+            break
+        catch
+            p += 1
+            p > port + 100 && rethrow()
+        end
+    end
+    _port[] = p
+    warm_up(p)
+    # The port file holds the session token: only this user may read it.
+    mkpath(comms_folder(); mode=0o700)
+    tmp = portfile() * ".tmp"
+    write(tmp, string(p, "\n", session_token[], "\n", pkgversion(@__MODULE__), "\n", server_token[], "\n"))
+    Sys.iswindows() || chmod(tmp, 0o600)
+    mv(tmp, portfile(); force=true)   # the add-in never sees a half-written file
+    if !_atexit_registered[]
+        _atexit_registered[] = true
+        atexit(() -> _remove_portfile())
+    end
+    @info "CallFromODS server listening on 127.0.0.1:$p" portfile()
+    nothing
+end
+
+"""
+    serve_launched(startup=nothing)
+
+What Julia started by the add-in runs (see `install`): include `startup` into `Main`, serve,
+and exit when LibreOffice (ENV["CALLFROMODS_HOST_PID"]) exits. An error in `startup` is
+reported (in julia.log in the comms folder) and serving goes ahead, so that cells show what
+is missing.
+"""
+function serve_launched(startup=nothing)
+    if startup !== nothing
+        try
+            Base.include(Main, startup)
+        catch e
+            @error "CallFromODS: error in the startup file $startup" exception = (e, catch_backtrace())
+        end
+    end
+    serve()
+    pid = tryparse(Int, get(ENV, "CALLFROMODS_HOST_PID", ""))
+    pid === nothing || errormonitor(@async _watch_host(pid))
+    wait(Condition())   # serve until the watchdog exits
+end
+
+function _watch_host(pid::Integer)
+    while _process_alive(pid)
+        sleep(2)
+    end
+    @info "LibreOffice (process $pid) has exited: stopping."
+    stop()
+    exit(0)
+end
+
+function _process_alive(pid::Integer)
+    if Sys.iswindows()
+        h = ccall((:OpenProcess, "kernel32"), stdcall, Ptr{Cvoid}, (UInt32, Int32, UInt32), 0x00100000, 0, pid)   # SYNCHRONIZE
+        h == C_NULL && return false
+        r = ccall((:WaitForSingleObject, "kernel32"), stdcall, UInt32, (Ptr{Cvoid}, UInt32), h, 0)
+        ccall((:CloseHandle, "kernel32"), stdcall, Int32, (Ptr{Cvoid},), h)
+        return r != 0   # WAIT_OBJECT_0: it has exited
+    end
+    ccall(:kill, Cint, (Cint, Cint), pid, 0) == 0 || Libc.errno() == Libc.EPERM
+end
+
+function _remove_portfile()
+    try
+        f = portfile()
+        isfile(f) || return
+        lines = readlines(f)
+        length(lines) >= 2 && lines[2] == session_token[] && rm(f)
+    catch
+    end
+    nothing
+end
+
+"""
+    stop()
+
+Stop the server, if running, and delete the port file.
+"""
+function stop()
+    _server[] === nothing && return nothing
+    try
+        close(_server[])
+    catch
+    end
+    _server[] = nothing
+    _remove_portfile()
+    _port[] = 0
+    nothing
+end
