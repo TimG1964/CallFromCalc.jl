@@ -314,8 +314,22 @@ function serve_launched(startup=nothing)
     end
     serve()
     pid = tryparse(Int, get(ENV, "CALLFROMODS_HOST_PID", ""))
+    # Say when Julia starts serving and when it exits, whatever the reason (a signal such as
+    # SIGTERM also runs atexit hooks), so julia.log shows how a launched Julia ended.
+    _log_line("CallFromODS: Julia $(getpid()) serving LibreOffice process $(something(pid, "?"))")
+    atexit(code -> _log_line("CallFromODS: Julia $(getpid()) exiting with code $code"))
     pid === nothing || errormonitor(@async _watch_host(pid))
     wait(Condition())   # serve until the watchdog exits
+end
+
+# A timestamped line on stderr (julia.log for a launched Julia), written at once.
+function _log_line(msg)
+    try
+        println(stderr, Dates.format(Dates.now(), "yyyy-mm-dd HH:MM:SS"), " ", msg)
+        flush(stderr)
+    catch
+    end
+    nothing
 end
 
 function _watch_host(pid::Integer)
@@ -323,6 +337,7 @@ function _watch_host(pid::Integer)
         sleep(2)
     end
     @info "LibreOffice (process $pid) has exited: stopping."
+    flush(stderr)
     stop()
     exit(0)
 end
@@ -335,7 +350,14 @@ function _process_alive(pid::Integer)
         ccall((:CloseHandle, "kernel32"), stdcall, Int32, (Ptr{Cvoid},), h)
         return r != 0   # WAIT_OBJECT_0: it has exited
     end
-    ccall(:kill, Cint, (Cint, Cint), pid, 0) == 0 || Libc.errno() == Libc.EPERM
+    ccall(:kill, Cint, (Cint, Cint), pid, 0) == 0 || return Libc.errno() == Libc.EPERM
+    # kill(pid, 0) also succeeds for a process that has exited but not been reaped (a zombie).
+    if Sys.islinux()
+        stat = try read("/proc/$pid/stat", String) catch; return true end
+        i = findlast(')', stat)   # the command name, in parentheses, may contain anything
+        i === nothing || i + 2 > ncodeunits(stat) || return stat[i+2] != 'Z'
+    end
+    true
 end
 
 function _remove_portfile()

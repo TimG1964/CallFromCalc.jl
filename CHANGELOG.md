@@ -10,8 +10,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - The repository now holds only the package, at its root: install without `subdir`.
 - CI no longer runs end-to-end tests with real worksheets; it runs the unit tests, then installs the extension into a fresh LibreOffice profile and checks `status()` and `uninstall()`.
 
+### Added
+
+- `test/e2e_launch.jl`, run in CI on every platform: a headless LibreOffice converts a generated spreadsheet whose formulas call Julia, so the add-in has to start Julia; Julia must then stop once LibreOffice exits. It needs no Python or other tools.
+- A Julia started by the add-in writes to `julia.log` when it starts serving and when it exits, with the exit code.
+
 ### Fixed
 
+- On Linux, the watchdog could miss LibreOffice's exit: `kill(pid, 0)` also succeeds for a process that has exited but not yet been reaped (a zombie). It now checks `/proc` for that.
 - `install`, `uninstall` and `status` no longer wait forever when LibreOffice's `unopkg` blocks, as it can on Linux and macOS while LibreOffice is using the profile. Each `unopkg` call now has a time limit.
 
 ## [0.0.1] - 2026-12-13

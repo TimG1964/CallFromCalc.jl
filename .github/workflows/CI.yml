@@ -86,3 +86,7 @@ jobs:
             @test s.installed !== nothing && s.functions_current
             uninstall(; profile)
             @test status(; profile).installed === nothing'
+
+      - name: End to end (LibreOffice starts Julia, which stops when LibreOffice exits)
+        timeout-minutes: 15
+        run: julia --project=. test/e2e_launch.jl "$PROFILE"
