@@ -5,7 +5,7 @@
 function _raw_request(port::Integer, path::AbstractString, body::AbstractVector{UInt8}; headers="")
     sock = Sockets.connect(ip"127.0.0.1", port)
     try
-        write(sock, "POST $path HTTP/1.1\r\nHost: 127.0.0.1:$port\r\nX-CallFromODS-Token: $(session_token[])\r\n" *
+        write(sock, "POST $path HTTP/1.1\r\nHost: 127.0.0.1:$port\r\nX-CallFromCalc-Token: $(session_token[])\r\n" *
                     headers * "Content-Length: $(length(body))\r\nConnection: close\r\n\r\n")
         write(sock, body)
         read(sock)
@@ -24,11 +24,11 @@ end
                 expose_to_calc(_precompile_double; name="JL.precompile_double", broadcast=true)
                 serve(port=rand(30000:40000))
                 p = _port[]
-                nd = "X-CallFromODS-NullDate: 1899-12-30\r\n"
+                nd = "X-CallFromCalc-NullDate: 1899-12-30\r\n"
                 _raw_request(p, "/invoke", encode_call("jfJL_1precompile_0double", 21.0); headers=nd)
                 _raw_request(p, "/invoke", encode_call("jl", "JL.precompile_double", [1.0, 2.0]); headers=nd)
                 _raw_request(p, "/invoke", encode_call("jlCall", "sum", [1.0 2.0; 3.0 4.0]); headers=nd)
-                _raw_request(p, "/invoke", encode_call("jlEval", "1+1"); headers=nd * "X-CallFromODS-Async: 1\r\n")
+                _raw_request(p, "/invoke", encode_call("jlEval", "1+1"); headers=nd * "X-CallFromCalc-Async: 1\r\n")
                 _raw_request(p, "/invoke", encode_call("jlCall", "string", "a", 1.0, nothing, true); headers=nd)
                 functions_table()
                 rdb_bytes([addin_interface()])

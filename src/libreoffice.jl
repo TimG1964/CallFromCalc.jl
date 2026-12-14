@@ -24,7 +24,7 @@ Base.show(io::IO, lo::LibreOffice) =
 const FLATPAK_ID = "org.libreoffice.LibreOffice"
 
 _os_name() = Sys.iswindows() ? "windows" : Sys.isapple() ? "macosx" : Sys.islinux() ? "linux" :
-             error("CallFromODS supports Windows, macOS and Linux.")
+             error("CallFromCalc supports Windows, macOS and Linux.")
 _exe(name) = Sys.iswindows() ? name * (name == "unopkg" ? ".com" : ".exe") : name
 
 """
@@ -146,7 +146,7 @@ function find_libreoffice(; program::AbstractString=get(ENV, "LO_PROGRAM", ""))
     lo = _flatpak()
     lo === nothing || return lo
     Sys.islinux() && isdir("/snap/libreoffice") &&
-        error("Found only a Snap LibreOffice, which CallFromODS does not support: install LibreOffice from your distribution, libreoffice.org or Flathub.")
+        error("Found only a Snap LibreOffice, which CallFromCalc does not support: install LibreOffice from your distribution, libreoffice.org or Flathub.")
     error("Cannot find LibreOffice. Set ENV[\"LO_PROGRAM\"] to its program folder" *
           (Sys.isapple() ? " (…/LibreOffice.app/Contents/MacOS)." : "."))
 end

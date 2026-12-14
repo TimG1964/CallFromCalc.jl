@@ -3,7 +3,7 @@
 # Provenance: adapted from CallFromExcel.jl's src/comms.jl (MIT, (c) Philip Swannell):
 # start_server, _reject_request, warm_up and the port-file scheme (friendly_error and
 # tokens_equal moved to core/util.jl). Differences, deliberate:
-#   * Header names are X-CallFromODS-Token / X-CallFromODS-Server.
+#   * Header names are X-CallFromCalc-Token / X-CallFromCalc-Server.
 #   * One port file per user (<comms folder>/Port.txt), not one per host process: in Phase 1
 #     the user starts the server from the REPL, and Julia does not know LibreOffice's PID.
 #   * Endpoints /invoke (what the add-in uses), /eval, /call (for debugging) and /ping; requests and replies use the binary codec in codec.jl.
@@ -24,16 +24,16 @@ const commsfolder = Ref("")
 """
     comms_folder()::String
 
-The folder holding the port file: `ENV["CALLFROMODS_COMMS_DIR"]` if set, else
-`@CallFromODS` in the temp folder on Windows and macOS, and `~/.cache/CallFromODS` on Linux
+The folder holding the port file: `ENV["CALLFROMCALC_COMMS_DIR"]` if set, else
+`@CallFromCalc` in the temp folder on Windows and macOS, and `~/.cache/CallFromCalc` on Linux
 (which a Flatpak LibreOffice can see, unlike /tmp). `install()` writes it into the add-in's
 settings; without them, the add-in uses the same rule.
 """
 function comms_folder()
     isempty(commsfolder[]) || return commsfolder[]
-    d = get(ENV, "CALLFROMODS_COMMS_DIR", "")
+    d = get(ENV, "CALLFROMCALC_COMMS_DIR", "")
     isempty(d) || return d
-    Sys.islinux() ? joinpath(homedir(), ".cache", "CallFromODS") : joinpath(tempdir(), "@CallFromODS")
+    Sys.islinux() ? joinpath(homedir(), ".cache", "CallFromCalc") : joinpath(tempdir(), "@CallFromCalc")
 end
 comms_folder(folder::AbstractString) = (commsfolder[] = String(folder))
 
@@ -84,7 +84,7 @@ function _answer(question::AbstractString, compute)
         bt = catch_backtrace()
         _last_error[] = string(question, "\n\n", SheetBridgeCore.full_error(e, bt))
         printstyled("Error in: ", color=:red)
-        println(question, "  (arguments in CallFromODS.args_from_calc)")
+        println(question, "  (arguments in CallFromCalc.args_from_calc)")
         return encode_failure(friendly_error(e; backtrace=bt))
     end
     _show_answer(last_answer)
@@ -183,7 +183,7 @@ function srv_invoke_inner(body::AbstractVector{UInt8})::Vector{UInt8}
         return encode_value(_last_error[])
     end
     name = sheet_name_of(method)
-    name === nothing && return encode_failure("This version of CallFromODS doesn't know the worksheet function $method. Are the add-in and the Julia package the same version?")
+    name === nothing && return encode_failure("This version of CallFromCalc doesn't know the worksheet function $method. Are the add-in and the Julia package the same version?")
     global args_from_calc = args
     _answer("$name(args_from_calc...)", () -> _call_named(name, args, body))
 end
@@ -200,26 +200,26 @@ _parse_nulldate(s::AbstractString) =
 
 
 function _reject_request(req, port::Integer)
-    req.method == "POST" || return HTTP.Response(405, "CallFromODS accepts only POST requests")
+    req.method == "POST" || return HTTP.Response(405, "CallFromCalc accepts only POST requests")
     HTTP.hasheader(req, "Origin") &&
-        return HTTP.Response(403, "CallFromODS does not accept requests from web pages")
+        return HTTP.Response(403, "CallFromCalc does not accept requests from web pages")
     HTTP.header(req, "Host") in ("127.0.0.1", "127.0.0.1:$port", "localhost", "localhost:$port") ||
-        return HTTP.Response(403, "CallFromODS accepts only requests addressed to 127.0.0.1")
-    tokens_equal(HTTP.header(req, "X-CallFromODS-Token"), session_token[]) ||
+        return HTTP.Response(403, "CallFromCalc accepts only requests addressed to 127.0.0.1")
+    tokens_equal(HTTP.header(req, "X-CallFromCalc-Token"), session_token[]) ||
         return HTTP.Response(409, "Request refused: wrong or missing session token")
     nothing
 end
 
-# X-CallFromODS-Sweep asks the add-in to start a handle sweep (see sweep_handles).
+# X-CallFromCalc-Sweep asks the add-in to start a handle sweep (see sweep_handles).
 function _response(body::Vector{UInt8}; status=200)
     headers = ["Content-Type" => "application/octet-stream", "Content-Length" => string(length(body)),
-               "X-CallFromODS-Server" => server_token[]]
-    _want_sweep() && push!(headers, "X-CallFromODS-Sweep" => "1")
+               "X-CallFromCalc-Server" => server_token[]]
+    _want_sweep() && push!(headers, "X-CallFromCalc-Sweep" => "1")
     HTTP.Response(status, headers, body)
 end
 _text_response(s::String; status=200) = HTTP.Response(status,
     ["Content-Type" => "text/plain; charset=utf-8", "Content-Length" => string(ncodeunits(s)),
-     "X-CallFromODS-Server" => server_token[]], s)
+     "X-CallFromCalc-Server" => server_token[]], s)
 
 # The request body as bytes: a Vector{UInt8} in HTTP.jl 1, an HTTP.BytesBody (whose bytes are
 # in its `data` field) in HTTP.jl 2. String(body) works for any body, at the cost of a copy.
@@ -230,9 +230,9 @@ _body_bytes(b) = (d = hasproperty(b, :data) ? getproperty(b, :data) : nothing;
 function _handle(req, port)
     rejection = _reject_request(req, port)
     rejection === nothing || return rejection
-    req.target == "/ping" && return _text_response("CallFromODS")
+    req.target == "/ping" && return _text_response("CallFromCalc")
     try
-        nulldate = _parse_nulldate(HTTP.header(req, "X-CallFromODS-NullDate", ""))
+        nulldate = _parse_nulldate(HTTP.header(req, "X-CallFromCalc-NullDate", ""))
         # invokelatest: a kept-alive connection is served by one long-running task, whose world
         # age would otherwise hide functions defined by earlier requests.
         if req.target == "/invoke"
@@ -241,7 +241,7 @@ function _handle(req, port)
             # An asynchronous function (the add-in's worker threads) runs on the default thread
             # pool, so this interactive-pool handler, and the calls Calc makes meanwhile, are
             # not held up by it.
-            async = HTTP.header(req, "X-CallFromODS-Async", "") == "1"
+            async = HTTP.header(req, "X-CallFromCalc-Async", "") == "1"
             return _response(async ? fetch(Threads.@spawn :default run()) : run())
         end
         if req.target == "/touch"
@@ -255,14 +255,14 @@ function _handle(req, port)
             return _text_response(string(sweep_begin!(HANDLES)))
         elseif req.target == "/sweep-end"
             freed = sweep_end!(HANDLES)
-            _show_results[] && @info "CallFromODS freed $freed handles; $(handle_count()) remain."
+            _show_results[] && @info "CallFromCalc freed $freed handles; $(handle_count()) remain."
             return _text_response(string(freed))
         elseif req.target == "/sweep-abort"
             sweep_abort!(HANDLES)
-            _show_results[] && @info "CallFromODS abandoned a sweep: asynchronous calls were still queued."
+            _show_results[] && @info "CallFromCalc abandoned a sweep: asynchronous calls were still queued."
             return _text_response("0")
         end
-        _text_response("Unknown CallFromODS endpoint $(req.target)"; status=404)
+        _text_response("Unknown CallFromCalc endpoint $(req.target)"; status=404)
     catch e
         _text_response(sprint(showerror, e); status=500)
     end
@@ -273,7 +273,7 @@ function warm_up(port::Integer)
     try
         sock = Sockets.connect(ip"127.0.0.1", port)
         try
-            write(sock, "POST /ping HTTP/1.1\r\nHost: 127.0.0.1\r\nX-CallFromODS-Token: $(session_token[])\r\n" *
+            write(sock, "POST /ping HTTP/1.1\r\nHost: 127.0.0.1\r\nX-CallFromCalc-Token: $(session_token[])\r\n" *
                         "Content-Length: 0\r\nConnection: close\r\n\r\n")
             readline(sock)
         finally
@@ -287,7 +287,7 @@ end
 """
     serve(; port=2800, show_results=false)
 
-Start the server that the CallFromODS Calc add-in calls, on the first free port from `port`,
+Start the server that the CallFromCalc Calc add-in calls, on the first free port from `port`,
 and write the port file. Calling it again restarts the server with new tokens.
 `show_results=true` echoes each expression and its result in the REPL.
 """
@@ -319,7 +319,7 @@ function serve(; port::Integer=2800, show_results::Bool=false)
         _atexit_registered[] = true
         atexit(() -> _remove_portfile())
     end
-    @info "CallFromODS server listening on 127.0.0.1:$p" portfile()
+    @info "CallFromCalc server listening on 127.0.0.1:$p" portfile()
     nothing
 end
 
@@ -327,7 +327,7 @@ end
     serve_launched(startup=nothing)
 
 What Julia started by the add-in runs (see `install`): include `startup` into `Main`, serve,
-and exit when LibreOffice (ENV["CALLFROMODS_HOST_PID"]) exits. An error in `startup` is
+and exit when LibreOffice (ENV["CALLFROMCALC_HOST_PID"]) exits. An error in `startup` is
 reported (in julia.log in the comms folder) and serving goes ahead, so that cells show what
 is missing.
 """
@@ -336,15 +336,15 @@ function serve_launched(startup=nothing)
         try
             Base.include(Main, startup)
         catch e
-            @error "CallFromODS: error in the startup file $startup" exception = (e, catch_backtrace())
+            @error "CallFromCalc: error in the startup file $startup" exception = (e, catch_backtrace())
         end
     end
     serve()
-    pid = tryparse(Int, get(ENV, "CALLFROMODS_HOST_PID", ""))
+    pid = tryparse(Int, get(ENV, "CALLFROMCALC_HOST_PID", ""))
     # Say when Julia starts serving and when it exits, whatever the reason (a signal such as
     # SIGTERM also runs atexit hooks), so julia.log shows how a launched Julia ended.
-    _log_line("CallFromODS: Julia $(getpid()) serving LibreOffice process $(something(pid, "?"))")
-    atexit(code -> _log_line("CallFromODS: Julia $(getpid()) exiting with code $code"))
+    _log_line("CallFromCalc: Julia $(getpid()) serving LibreOffice process $(something(pid, "?"))")
+    atexit(code -> _log_line("CallFromCalc: Julia $(getpid()) exiting with code $code"))
     pid === nothing || errormonitor(@async _watch_host(pid))
     wait(Condition())   # serve until the watchdog exits
 end

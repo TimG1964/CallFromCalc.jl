@@ -1,7 +1,7 @@
 """
     SheetBridgeCore
 
-The parts of CallFromODS that do not depend on the spreadsheet: candidates for a core package
+The parts of CallFromCalc that do not depend on the spreadsheet: candidates for a core package
 shared with CallFromExcel.jl, if its author agrees.
 
 Rules for this folder, so that it can be lifted out as a package unchanged:

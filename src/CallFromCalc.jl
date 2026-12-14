@@ -1,17 +1,17 @@
 """
-    CallFromODS
+    CallFromCalc
 
 Call Julia from LibreOffice Calc worksheet functions.
 
-`serve()` starts a local HTTP server, and the CallFromODS Calc add-in's `=JLEVAL("1+1")`,
+`serve()` starts a local HTTP server, and the CallFromCalc Calc add-in's `=JLEVAL("1+1")`,
 `=JLCALL("f"; A1:B10; ...)` and `@calc` functions call it.
 
 Provenance: parts are adapted from CallFromExcel.jl (https://github.com/PGS62/CallFromExcel.jl,
 MIT licence, (c) Philip Swannell); see LICENSE. Each such file says what in its header:
 `server.jl`, `codec.jl`, `expose.jl`, `core/` (`registry.jl`, `docstrings.jl`, `handles.jl`,
-`util.jl`) and `native/callfromods.c`.
+`util.jl`) and `native/callfromcalc.c`.
 """
-module CallFromODS
+module CallFromCalc
 
 using HTTP
 using Random: RandomDevice, randstring

@@ -1,5 +1,5 @@
-# BinaryBuilder recipe for CallFromODS_jll: the native LibreOffice add-in, for Yggdrasil
-# (https://github.com/JuliaPackaging/Yggdrasil), at C/CallFromODS/build_tarballs.jl.
+# BinaryBuilder recipe for CallFromCalc_jll: the native LibreOffice add-in, for Yggdrasil
+# (https://github.com/JuliaPackaging/Yggdrasil), at C/CallFromCalc/build_tarballs.jl.
 #
 # UNTESTED (written on a machine without Docker or Linux). The build is a single C file with
 # vendored headers and no dependencies, as native/build.sh does with Zig; check the products
@@ -7,23 +7,23 @@
 # first Yggdrasil run. To try it locally: julia build_tarballs.jl --verbose --debug
 using BinaryBuilder
 
-name = "CallFromODS"
+name = "CallFromCalc"
 version = v"0.0.1"
 
 sources = [
     # Set the repository and commit when the package is published.
-    GitSource("https://github.com/TimG1964/CallFromODS.jl.git", "0000000000000000000000000000000000000000"),
+    GitSource("https://github.com/TimG1964/CallFromCalc.jl.git", "0000000000000000000000000000000000000000"),
 ]
 
 script = raw"""
-cd ${WORKSPACE}/srcdir/CallFromODS.jl/native
+cd ${WORKSPACE}/srcdir/CallFromCalc.jl/native
 case ${target} in
-    *-mingw*)  lib=callfromods.uno.dll;   flags="-DWNT -DSAL_UNX";                        libs="-lws2_32" ;;
-    *-apple-*) lib=callfromods.uno.dylib; flags="-DMACOSX -DUNX -fvisibility=hidden";      libs="" ;;
-    *)         lib=callfromods.uno.so;    flags="-DLINUX -DUNX -fPIC -fvisibility=hidden"; libs="-lpthread -ldl" ;;
+    *-mingw*)  lib=callfromcalc.uno.dll;   flags="-DWNT -DSAL_UNX";                        libs="-lws2_32" ;;
+    *-apple-*) lib=callfromcalc.uno.dylib; flags="-DMACOSX -DUNX -fvisibility=hidden";      libs="" ;;
+    *)         lib=callfromcalc.uno.so;    flags="-DLINUX -DUNX -fPIC -fvisibility=hidden"; libs="-lpthread -ldl" ;;
 esac
 mkdir -p ${libdir}
-${CC} -shared -O2 -std=c11 -Wall -Wextra -Iinclude ${flags} -o ${libdir}/${lib} callfromods.c ${libs}
+${CC} -shared -O2 -std=c11 -Wall -Wextra -Iinclude ${flags} -o ${libdir}/${lib} callfromcalc.c ${libs}
 install_license ../LICENSE include/README.md
 """
 
@@ -36,7 +36,7 @@ platforms = [
 ]
 
 products = [
-    LibraryProduct("callfromods.uno", :callfromods; dont_dlopen=true),
+    LibraryProduct("callfromcalc.uno", :callfromcalc; dont_dlopen=true),
 ]
 
 dependencies = Dependency[]

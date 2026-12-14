@@ -4,7 +4,7 @@
 Write LibreOffice UNOIDL binary type libraries (`.rdb`, "new" format, magic
 `UNOIDL\\xFF\\0`) from Julia, without the SDK's `unoidl-write`.
 
-Scope: what CallFromODS needs, i.e. interface types (bases plus methods with in
+Scope: what CallFromCalc needs, i.e. interface types (bases plus methods with in
 parameters, no attributes, exceptions or annotations), placed in nested modules.
 Referenced types (`com.sun.star.uno.XInterface`, `double`, `[]any`, ...) are not
 written; LibreOffice resolves them from its own type libraries.
@@ -34,7 +34,7 @@ struct UnoMethod
     params::Vector{UnoParam}
 end
 
-"Interface type with fully qualified `name`, e.g. `org.julialang.callfromods.XFunctions`."
+"Interface type with fully qualified `name`, e.g. `org.julialang.callfromcalc.XFunctions`."
 struct UnoInterface
     name::String
     bases::Vector{String}
@@ -45,7 +45,7 @@ UnoInterface(name, methods; bases = ["com.sun.star.uno.XInterface"], published =
     UnoInterface(String(name), String.(bases), methods, published)
 
 const MAGIC = UInt8['U', 'N', 'O', 'I', 'D', 'L', 0xff, 0x00]
-const DEFAULT_BANNER = "\0** Created by CallFromODS.jl UnoidlWriter **\0"
+const DEFAULT_BANNER = "\0** Created by CallFromCalc.jl UnoidlWriter **\0"
 
 mutable struct Writer
     io::IOBuffer

@@ -5,7 +5,7 @@
 #
 # Each tarball holds only the compiled add-in (bin/ on Windows, lib/ elsewhere, as a JLL would)
 # and its licence texts. Also writes addin-source.sha256, the hash of the C source the add-ins
-# were built from: the package's tests check it still matches native/callfromods.c, so that a
+# were built from: the package's tests check it still matches native/callfromcalc.c, so that a
 # protocol change cannot be released with old binaries.
 
 using Pkg.Artifacts, Base.BinaryPlatforms, SHA
@@ -13,7 +13,7 @@ using Pkg.Artifacts, Base.BinaryPlatforms, SHA
 version, outdir, repo = ARGS
 const NATIVE = @__DIR__
 const ROOT = dirname(NATIVE)
-const NAME = "CallFromODS_addin"
+const NAME = "CallFromCalc_addin"
 const TAG = "addin-v$version"
 const PLATFORMS = [
     "windows_x86_64" => Platform("x86_64", "windows"),
@@ -21,8 +21,8 @@ const PLATFORMS = [
     "macosx_x86_64"  => Platform("x86_64", "macos"),
     "macosx_aarch64" => Platform("aarch64", "macos"),
 ]
-libname(p) = startswith(p, "windows") ? "callfromods.uno.dll" :
-             startswith(p, "macosx") ? "callfromods.uno.dylib" : "callfromods.uno.so"
+libname(p) = startswith(p, "windows") ? "callfromcalc.uno.dll" :
+             startswith(p, "macosx") ? "callfromcalc.uno.dylib" : "callfromcalc.uno.so"
 
 mkpath(outdir)
 toml = joinpath(outdir, "Artifacts.toml")
@@ -34,12 +34,12 @@ for (lo, bp) in PLATFORMS
         sub = joinpath(dir, startswith(lo, "windows") ? "bin" : "lib")
         mkpath(sub)
         cp(built, joinpath(sub, libname(lo)))
-        lic = joinpath(dir, "share", "licenses", "CallFromODS")
+        lic = joinpath(dir, "share", "licenses", "CallFromCalc")
         mkpath(lic)
         cp(joinpath(ROOT, "LICENSE"), joinpath(lic, "LICENSE"))
         cp(joinpath(NATIVE, "include", "README.md"), joinpath(lic, "SDK-HEADERS.md"))
     end
-    file = "CallFromODS-addin.v$version.$(triplet(bp)).tar.gz"
+    file = "CallFromCalc-addin.v$version.$(triplet(bp)).tar.gz"
     tarball = joinpath(outdir, file)
     sha = archive_artifact(hash, tarball)
     url = "https://github.com/$repo/releases/download/$TAG/$file"
@@ -47,6 +47,6 @@ for (lo, bp) in PLATFORMS
     println("$lo  $file  $sha")
 end
 # With LF line endings, whatever the checkout used, as the test that compares it does.
-src = bytes2hex(sha256(replace(read(joinpath(NATIVE, "callfromods.c"), String), "\r\n" => "\n")))
-write(joinpath(outdir, "addin-source.sha256"), src * "  native/callfromods.c\n")
+src = bytes2hex(sha256(replace(read(joinpath(NATIVE, "callfromcalc.c"), String), "\r\n" => "\n")))
+write(joinpath(outdir, "addin-source.sha256"), src * "  native/callfromcalc.c\n")
 println("source sha256 $src")

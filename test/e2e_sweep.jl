@@ -15,24 +15,24 @@
 # The macro writes what it saw to a file, which this script checks. Not part of Pkg.test: it
 # needs LibreOffice and installs into the profile it is given.
 
-using CallFromODS, Test
-using CallFromODS: find_libreoffice
+using CallFromCalc, Test
+using CallFromCalc: find_libreoffice
 
 profile = abspath(ARGS[1])
 work = mktempdir()
 comms = joinpath(work, "comms")
 mkpath(comms)
-ENV["CALLFROMODS_COMMS_DIR"] = comms                 # where install() tells the add-in to look
-ENV["CALLFROMODS_LOG"] = nativelog = joinpath(work, "native.log")
-ENV["CALLFROMODS_E2E_OUT"] = out = joinpath(work, "result.txt")
+ENV["CALLFROMCALC_COMMS_DIR"] = comms                 # where install() tells the add-in to look
+ENV["CALLFROMCALC_LOG"] = nativelog = joinpath(work, "native.log")
+ENV["CALLFROMCALC_E2E_OUT"] = out = joinpath(work, "result.txt")
 
 startup = joinpath(work, "functions.jl")
 write(startup, """
-using CallFromODS
+using CallFromCalc
 struct Model
     scale::Float64
 end
-CallFromODS.SheetBridgeCore.handle_label(::Model) = "Model"
+CallFromCalc.SheetBridgeCore.handle_label(::Model) = "Model"
 "Apply a model to a number."
 @calc apply(m::Model, x::Float64) = m.scale * x
 "Doubles x, slowly (3 seconds)."

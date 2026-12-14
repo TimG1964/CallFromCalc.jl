@@ -1,6 +1,6 @@
 # Converting what a sheet passes to what a method declares.
 #
-# New in CallFromODS (CallFromExcel passes values as they come). A sheet passes only numbers
+# New in CallFromCalc (CallFromExcel passes values as they come). A sheet passes only numbers
 # (Float64), text (String), nothing (an omitted argument) and arrays of these, so a method
 # declaring n::Int, flag::Bool, s::Symbol, d::Date or v::Vector{Float64} would otherwise get a
 # MethodError. Conversions happen only where the value doesn't already fit the declared type,

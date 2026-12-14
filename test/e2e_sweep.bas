@@ -27,7 +27,7 @@ End Function
 Sub Report(text As String)
     Dim f As Integer
     f = FreeFile
-    Open Environ("CALLFROMODS_E2E_OUT") For Output As #f
+    Open Environ("CALLFROMCALC_E2E_OUT") For Output As #f
     Print #f, text
     Close #f
 End Sub
@@ -60,14 +60,14 @@ Sub Main
     Wait 300
     swept = 0
     For k = 1 To 2
-        g0 = Jl("CallFromODS.HANDLES.generation")
+        g0 = Jl("CallFromCalc.HANDLES.generation")
         Jl("sweep_handles()")
         sh.getCellRangeByName("A5").setFormula("=JLEVAL(""" & k & "+0"")")  ' a call, which carries the sweep request
         t = 0
         Do While t < 200
             Wait 100
             t = t + 1
-            If Jl("Int(CallFromODS.HANDLES.generation > " & g0 & " && !CallFromODS.HANDLES.sweeping)") = 1 Then
+            If Jl("Int(CallFromCalc.HANDLES.generation > " & g0 & " && !CallFromCalc.HANDLES.sweeping)") = 1 Then
                 swept = swept + 1
                 Exit Do
             End If
@@ -78,7 +78,7 @@ Sub Main
     i3 = sh.getCellRangeByName("I3")
     i3.setFormula("=JL.APPLY(""" & hi & """;3)")
     text = text & "i3=" & Show(i3) & Chr(10)
-    If i3.getError() <> 0 Then text = text & "lasterror=" & Jl("CallFromODS._last_error[]") & Chr(10)
+    If i3.getError() <> 0 Then text = text & "lasterror=" & Jl("CallFromCalc._last_error[]") & Chr(10)
     Report(text)
     doc.close(True)
     StarDesktop.terminate()

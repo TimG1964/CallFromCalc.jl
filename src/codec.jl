@@ -1,7 +1,7 @@
-# The binary value encoding used between the Calc add-in (native/callfromods.c) and Julia.
+# The binary value encoding used between the Calc add-in (native/callfromcalc.c) and Julia.
 #
 # Phase 1 used a subset of CallFromExcel.jl's text encoding (hex doubles, UTF-16-counted
-# lengths), which suits a C# client. CallFromODS's only client is its own C add-in, so Phase 2
+# lengths), which suits a C# client. CallFromCalc's only client is its own C add-in, so Phase 2
 # replaces it with a length-prefixed binary format: no hex conversion, no character counting,
 # and homogeneous numeric arrays are copied as raw Float64 blocks. The tag letters and the
 # value semantics still follow CallFromExcel's design.
@@ -29,7 +29,7 @@
 #
 # Requests: /eval sends the expression as UTF-8 text. /call sends
 #   S <function name>  <u32 nargs>  nargs values
-# Both may send the header X-CallFromODS-NullDate: yyyy-mm-dd, the document's null date.
+# Both may send the header X-CallFromCalc-NullDate: yyyy-mm-dd, the document's null date.
 
 const T_EMPTY = UInt8('E')
 const T_DOUBLE = UInt8('D')
@@ -66,11 +66,11 @@ own task (task-local storage), since requests can run at the same time on differ
 struct _NullDate end
 const _nulldate = _NullDate()
 const _nulldate_default = Ref(Date(1899, 12, 30))
-Base.getindex(::_NullDate) = get(task_local_storage(), :callfromods_nulldate, _nulldate_default[])::Date
+Base.getindex(::_NullDate) = get(task_local_storage(), :callfromcalc_nulldate, _nulldate_default[])::Date
 Base.setindex!(::_NullDate, d::Date) = (_nulldate_default[] = d)
 
 "Run `f()` with the null date `d` for this task."
-with_nulldate(f, d::Date) = task_local_storage(f, :callfromods_nulldate, d)
+with_nulldate(f, d::Date) = task_local_storage(f, :callfromcalc_nulldate, d)
 
 # Strings sent to Calc must be valid UTF-8: invalid sequences become U+FFFD.
 calc_valid(s::AbstractString) = isvalid(s) ? String(s) : map(c -> isvalid(c) ? c : '�', String(s))
@@ -144,7 +144,7 @@ write_element(io::IO, x::Union{AbstractArray,Tuple}) = write_value(io, repl_text
 struct DecodeError <: Exception
     msg::String
 end
-Base.showerror(io::IO, e::DecodeError) = print(io, "CallFromODS could not decode a request: ", e.msg)
+Base.showerror(io::IO, e::DecodeError) = print(io, "CallFromCalc could not decode a request: ", e.msg)
 
 read_u32(io::IO) = Int(ltoh(read(io, UInt32)))
 

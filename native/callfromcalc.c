@@ -1,5 +1,5 @@
 /*
- * CallFromODS: the LibreOffice Calc add-in that forwards worksheet function calls to Julia.
+ * CallFromCalc: the LibreOffice Calc add-in that forwards worksheet function calls to Julia.
  *
  * Written in plain C against the binary-UNO ABI ("uno" environment), so it does not depend on
  * any C++ ABI and can be built with Zig/MinGW/BinaryBuilder for every platform (Phase 0,
@@ -8,7 +8,7 @@
  *
  * Every method of the add-in's interface (JLEVAL, JLCALL, JL, JLLASTERROR and the generated
  * named functions) is forwarded generically: an HTTP/1.1 POST /invoke to Julia's
- * CallFromODS.serve() with the method name and arguments, over a kept-alive loopback TCP
+ * CallFromCalc.serve() with the method name and arguments, over a kept-alive loopback TCP
  * connection. The add-in knows nothing about what the functions do. The port file and the session and server tokens follow CallFromExcel.jl's
  * design (src/server.jl); values use the binary encoding specified in src/codec.jl.
  *
@@ -18,14 +18,14 @@
  * JuliaHttpClient.cs of its Excel add-in. Those are C#, so they were rewritten here, not copied.
  *
  * Environment variables:
- *   CALLFROMODS_COMMS_DIR           folder holding Port.txt (default: the settings' comms_dir,
- *                                   else <temp>/@CallFromODS; ~/.cache/CallFromODS on Linux)
- *   CALLFROMODS_LAUNCH_TIMEOUT_MS   how long to wait for Julia that the add-in starts (120000)
- *   CALLFROMODS_ASYNC_THREADS       worker threads for async functions (default 4)
- *   CALLFROMODS_ASYNC_TIMEOUT_MS    how long a worker waits for Julia (default 3600000)
- *   CALLFROMODS_TIMEOUT_MS          how long to wait for Julia's answer (default 60000)
- *   CALLFROMODS_CONNECT_TIMEOUT_MS  how long to wait for a connection (default 500)
- *   CALLFROMODS_LOG                 log file for connection events and errors (default: none)
+ *   CALLFROMCALC_COMMS_DIR           folder holding Port.txt (default: the settings' comms_dir,
+ *                                   else <temp>/@CallFromCalc; ~/.cache/CallFromCalc on Linux)
+ *   CALLFROMCALC_LAUNCH_TIMEOUT_MS   how long to wait for Julia that the add-in starts (120000)
+ *   CALLFROMCALC_ASYNC_THREADS       worker threads for async functions (default 4)
+ *   CALLFROMCALC_ASYNC_TIMEOUT_MS    how long a worker waits for Julia (default 3600000)
+ *   CALLFROMCALC_TIMEOUT_MS          how long to wait for Julia's answer (default 60000)
+ *   CALLFROMCALC_CONNECT_TIMEOUT_MS  how long to wait for a connection (default 500)
+ *   CALLFROMCALC_LOG                 log file for connection events and errors (default: none)
  */
 #if !defined(_WIN32) && !defined(_GNU_SOURCE)
 #define _GNU_SOURCE   /* dladdr */
@@ -84,9 +84,9 @@ typedef enum _typelib_TypeClass _typelib_TypeClass;
 #endif
 
 /* Stored in every .ods that uses the functions; must match src/extension.jl. PROVISIONAL. */
-#define IMPL_NAME "org.callfromods.CallFromODS"
+#define IMPL_NAME "org.callfromcalc.CallFromCalc"
 #define ADDIN_SERVICE "com.sun.star.sheet.AddIn"
-#define MY_IFACE "org.callfromods.XCallFromODS"
+#define MY_IFACE "org.callfromcalc.XCallFromCalc"
 
 /* ------------------------------------------------- run-time function table */
 #define FN(name) static __typeof__(&name) p_##name
@@ -223,7 +223,7 @@ static int resolve(void)
 /* ------------------------------------------------------------------ logging */
 static void logf_(const char *fmt, ...)
 {
-    const char *path = getenv("CALLFROMODS_LOG");
+    const char *path = getenv("CALLFROMCALC_LOG");
     if (!path || !*path)
         return;
     FILE *f = fopen(path, "ab");
@@ -255,7 +255,7 @@ static long env_long(const char *name, long dflt)
     return (*end || r <= 0) ? dflt : r;
 }
 
-/* Microseconds, for CALLFROMODS_TIMING. */
+/* Microseconds, for CALLFROMCALC_TIMING. */
 static double now_us(void)
 {
 #ifdef _WIN32
@@ -269,7 +269,7 @@ static double now_us(void)
     return ts.tv_sec * 1e6 + ts.tv_nsec / 1e3;
 #endif
 }
-static int timing_on(void) { const char *v = getenv("CALLFROMODS_TIMING"); return v && *v == '1'; }
+static int timing_on(void) { const char *v = getenv("CALLFROMCALC_TIMING"); return v && *v == '1'; }
 
 static unsigned long long now_ms(void)
 {
@@ -519,7 +519,7 @@ typedef struct
 
 /* The connection for calls Calc makes (on its calculating thread), under g_lock. Each async
    worker thread has its own. */
-static Conn g_conn = { BAD_SOCK, 0, "", "", 0, "", "CALLFROMODS_TIMEOUT_MS", 60000 };
+static Conn g_conn = { BAD_SOCK, 0, "", "", 0, "", "CALLFROMCALC_TIMEOUT_MS", 60000 };
 
 static void conn_close(Conn *c)
 {
@@ -529,7 +529,7 @@ static void conn_close(Conn *c)
 }
 
 /* ======================================== settings, the comms folder and starting Julia
-   The extension carries the add-in's settings next to the library, in callfromods.config
+   The extension carries the add-in's settings next to the library, in callfromcalc.config
    (written by addin_config in src/extension.jl): one key=value per line,
      comms_dir=<folder of Julia's port file>
      launch=<program>\x1F<argument>\x1F...   (how to start Julia; empty: never) */
@@ -592,7 +592,7 @@ static void load_config(void)
     CLOCK();
     if (!g_cfg_loaded)
     {
-        FILE *f = open_beside("callfromods.config");
+        FILE *f = open_beside("callfromcalc.config");
         if (f)
         {
             char line[8192];
@@ -613,27 +613,27 @@ static void load_config(void)
     CUNLOCK();
 }
 
-/* The folder of Julia's port file: CALLFROMODS_COMMS_DIR, else the settings' comms_dir, else
+/* The folder of Julia's port file: CALLFROMCALC_COMMS_DIR, else the settings' comms_dir, else
    the default (as comms_folder in src/server.jl). */
 #ifdef _WIN32
 static int comms_dir(wchar_t *dir, DWORD n)
 {
-    DWORD k = GetEnvironmentVariableW(L"CALLFROMODS_COMMS_DIR", dir, n);
+    DWORD k = GetEnvironmentVariableW(L"CALLFROMCALC_COMMS_DIR", dir, n);
     if (k > 0 && k < n)
         return 1;
     load_config();
     if (g_cfg_comms[0] && MultiByteToWideChar(CP_UTF8, 0, g_cfg_comms, -1, dir, (int)n) > 0)
         return 1;
     k = GetTempPathW(n, dir);   /* as Julia's tempdir() */
-    if (k == 0 || k + 16 >= n)
+    if (k == 0 || k + wcslen(L"@CallFromCalc") >= n)
         return 0;
-    wcscat(dir, L"@CallFromODS");
+    wcscat(dir, L"@CallFromCalc");
     return 1;
 }
 #else
 static int comms_dir(char *dir, size_t n)
 {
-    const char *e = getenv("CALLFROMODS_COMMS_DIR");
+    const char *e = getenv("CALLFROMCALC_COMMS_DIR");
     if (e && *e)
         return snprintf(dir, n, "%s", e) < (int)n;
     load_config();
@@ -644,10 +644,10 @@ static int comms_dir(char *dir, size_t n)
     if (!tmp || !*tmp)
         tmp = "/tmp";
     size_t l = strlen(tmp);
-    return snprintf(dir, n, "%s%s@CallFromODS", tmp, (l && tmp[l - 1] == '/') ? "" : "/") < (int)n;
+    return snprintf(dir, n, "%s%s@CallFromCalc", tmp, (l && tmp[l - 1] == '/') ? "" : "/") < (int)n;
 #else
     const char *home = getenv("HOME");
-    return home && *home && snprintf(dir, n, "%s/.cache/CallFromODS", home) < (int)n;
+    return home && *home && snprintf(dir, n, "%s/.cache/CallFromCalc", home) < (int)n;
 #endif
 }
 #endif
@@ -764,18 +764,18 @@ static int spawn_julia(void)
         wb_arg(&cmd, a);
     }
     wb_put(&cmd, 0);
-    /* the environment: ours, with CALLFROMODS_HOST_PID and CALLFROMODS_COMMS_DIR */
+    /* the environment: ours, with CALLFROMCALC_HOST_PID and CALLFROMCALC_COMMS_DIR */
     WBuf env = { 0 };
     wchar_t *mine = GetEnvironmentStringsW();
     for (wchar_t *e = mine; e && *e; e += wcslen(e) + 1)
-        if (_wcsnicmp(e, L"CALLFROMODS_HOST_PID=", 21) != 0 && _wcsnicmp(e, L"CALLFROMODS_COMMS_DIR=", 22) != 0)
+        if (_wcsnicmp(e, L"CALLFROMCALC_HOST_PID=", wcslen(L"CALLFROMCALC_HOST_PID=")) != 0 && _wcsnicmp(e, L"CALLFROMCALC_COMMS_DIR=", wcslen(L"CALLFROMCALC_COMMS_DIR=")) != 0)
             for (wchar_t *c = e; ; ++c) { wb_put(&env, *c); if (!*c) break; }
     if (mine)
         FreeEnvironmentStringsW(mine);
     wchar_t extra[MAX_PATH + 128];
-    int k = _snwprintf(extra, MAX_PATH + 128, L"CALLFROMODS_HOST_PID=%lu", (unsigned long)GetCurrentProcessId());
+    int k = _snwprintf(extra, MAX_PATH + 128, L"CALLFROMCALC_HOST_PID=%lu", (unsigned long)GetCurrentProcessId());
     for (int i = 0; i <= k; ++i) wb_put(&env, extra[i]);
-    k = _snwprintf(extra, MAX_PATH + 128, L"CALLFROMODS_COMMS_DIR=%ls", dir);
+    k = _snwprintf(extra, MAX_PATH + 128, L"CALLFROMCALC_COMMS_DIR=%ls", dir);
     for (int i = 0; i <= k; ++i) wb_put(&env, extra[i]);
     wb_put(&env, 0);
     /* inherit only the log and NUL handles, not LibreOffice's sockets and files */
@@ -860,10 +860,10 @@ static int spawn_julia(void)
     char pidvar[64], dirvar[4200];
     size_t k = 0;
     for (size_t i = 0; i < ne; ++i)
-        if (strncmp(environ[i], "CALLFROMODS_HOST_PID=", 21) != 0 && strncmp(environ[i], "CALLFROMODS_COMMS_DIR=", 22) != 0)
+        if (strncmp(environ[i], "CALLFROMCALC_HOST_PID=", strlen("CALLFROMCALC_HOST_PID=")) != 0 && strncmp(environ[i], "CALLFROMCALC_COMMS_DIR=", strlen("CALLFROMCALC_COMMS_DIR=")) != 0)
             envp[k++] = environ[i];
-    snprintf(pidvar, sizeof pidvar, "CALLFROMODS_HOST_PID=%ld", (long)getpid());
-    snprintf(dirvar, sizeof dirvar, "CALLFROMODS_COMMS_DIR=%s", dir);
+    snprintf(pidvar, sizeof pidvar, "CALLFROMCALC_HOST_PID=%ld", (long)getpid());
+    snprintf(dirvar, sizeof dirvar, "CALLFROMCALC_COMMS_DIR=%s", dir);
     envp[k++] = pidvar;
     envp[k++] = dirvar;
     envp[k] = NULL;
@@ -914,16 +914,16 @@ static int launch_julia(const char *stale, const char **msg)
     if (read_portfile(pf, sizeof pf) && (!stale || strcmp(pf, stale) != 0))
         result = 1;                          /* another thread has started it meanwhile */
     else if (now_ms() < g_launch_fail_until)
-        *msg = "not connected (starting Julia failed; see julia.log in the CallFromODS comms folder)";
+        *msg = "not connected (starting Julia failed; see julia.log in the CallFromCalc comms folder)";
     else
     {
         if (stale)
             remove_stale_portfile(stale);
         if (child_running() || (logf_("starting Julia"), spawn_julia()))
         {
-            long timeout = env_long("CALLFROMODS_LAUNCH_TIMEOUT_MS", 120000);
+            long timeout = env_long("CALLFROMCALC_LAUNCH_TIMEOUT_MS", 120000);
             unsigned long long until = now_ms() + (unsigned long long)timeout;
-            *msg = "not connected (Julia did not start in time; see julia.log in the CallFromODS comms folder)";
+            *msg = "not connected (Julia did not start in time; see julia.log in the CallFromCalc comms folder)";
             while (now_ms() < until)
             {
                 if (read_portfile(pf, sizeof pf) && (!stale || strcmp(pf, stale) != 0))
@@ -933,7 +933,7 @@ static int launch_julia(const char *stale, const char **msg)
                 }
                 if (!child_running())
                 {
-                    *msg = "not connected (Julia exited while starting; see julia.log in the CallFromODS comms folder)";
+                    *msg = "not connected (Julia exited while starting; see julia.log in the CallFromCalc comms folder)";
                     break;
                 }
 #ifdef _WIN32
@@ -944,7 +944,7 @@ static int launch_julia(const char *stale, const char **msg)
             }
         }
         else
-            *msg = "not connected (could not start Julia; see the CallFromODS log)";
+            *msg = "not connected (could not start Julia; see the CallFromCalc log)";
         if (result != 1)
             g_launch_fail_until = now_ms() + 30000;
         logf_(result == 1 ? "Julia started" : "starting Julia failed");
@@ -1050,7 +1050,7 @@ static const char *connect_portfile(Conn *c, const char *pf)
         || !portfile_line(pf, 3, c->server_token, sizeof c->server_token))
         return "not connected (the port file is incomplete)";
     c->port = atoi(portstr);
-    c->sock = connect_loopback(c->port, env_long("CALLFROMODS_CONNECT_TIMEOUT_MS", 500));
+    c->sock = connect_loopback(c->port, env_long("CALLFROMCALC_CONNECT_TIMEOUT_MS", 500));
     if (c->sock == BAD_SOCK)
     {
         logf_("connect to port %d failed", c->port);
@@ -1075,7 +1075,7 @@ static const char *conn_open(Conn *c)
         if (l < 0)
             return msg;
         if (l == 0 || !read_portfile(pf, sizeof pf))
-            return "not connected (start Julia and run: using CallFromODS; serve())";
+            return "not connected (start Julia and run: using CallFromCalc; serve())";
     }
     if (c->fail_until && now_ms() < c->fail_until && strcmp(pf, c->failed_portfile) == 0)
         return NOT_ANSWERING;
@@ -1126,7 +1126,7 @@ typedef struct
 {
     int status;
     int close_after;
-    int sweep;                 /* X-CallFromODS-Sweep: Julia asks for a handle sweep */
+    int sweep;                 /* X-CallFromCalc-Sweep: Julia asks for a handle sweep */
     char server_token[128];
     BBuf body;
 } Response;
@@ -1137,7 +1137,7 @@ static RResult exchange(Conn *c, const char *path, const char *extra_headers, co
     BBuf req = { 0 };
     char hdr[768];
     snprintf(hdr, sizeof hdr,
-             "POST %s HTTP/1.1\r\nHost: 127.0.0.1:%d\r\nX-CallFromODS-Token: %s\r\n%s"
+             "POST %s HTTP/1.1\r\nHost: 127.0.0.1:%d\r\nX-CallFromCalc-Token: %s\r\n%s"
              "Content-Length: %lu\r\n\r\n",
              path, c->port, c->token, extra_headers, (unsigned long)body_len);
     bb_str(&req, hdr);
@@ -1204,13 +1204,13 @@ static RResult exchange(Conn *c, const char *path, const char *extra_headers, co
                     else if (ci_prefix(line, "transfer-encoding:"))
                     {
                         free(in.p);
-                        return RR_BAD_RESPONSE;   /* not used by the CallFromODS server */
+                        return RR_BAD_RESPONSE;   /* not used by the CallFromCalc server */
                     }
-                    else if (ci_prefix(line, "x-callfromods-sweep:"))
+                    else if (ci_prefix(line, "x-callfromcalc-sweep:"))
                         r->sweep = 1;
-                    else if (ci_prefix(line, "x-callfromods-server:"))
+                    else if (ci_prefix(line, "x-callfromcalc-server:"))
                     {
-                        const char *v = line + 21;
+                        const char *v = line + strlen("x-callfromcalc-server:");
                         while (*v == ' ')
                             ++v;
                         size_t n = 0;
@@ -1539,7 +1539,7 @@ static int rd_array(Rd *r, unsigned char tag, uno_Any *out)
     int floats = tag == 'V' || tag == 'M';
     if (floats && (size_t)(r->end - r->p) / 8 < (size_t)nr * nc)
         return 0;
-    if (floats && !getenv("CALLFROMODS_ANY_ARRAYS"))   /* the env var: for comparing, in tests */
+    if (floats && !getenv("CALLFROMCALC_ANY_ARRAYS"))   /* the env var: for comparing, in tests */
         return rd_double_array(r, nr, nc, out);
     uno_Sequence **rows = (uno_Sequence **)calloc(nr, sizeof *rows);
     if (!rows) return 0;
@@ -1603,7 +1603,7 @@ static void decode_result(uno_Any *ret, const char *s, size_t n)
         else if (rd_scalar(&r, tag, ret))
             return;
     }
-    any_errorz(ret, "CallFromODS could not read Julia's reply (are the add-in and package versions the same?)");
+    any_errorz(ret, "CallFromCalc could not read Julia's reply (are the add-in and package versions the same?)");
 }
 
 /* ---- the document's null date, from the hidden XPropertySet argument (the document's model).
@@ -1640,7 +1640,7 @@ static void null_date(uno_Interface *props, char *hdr, size_t n)
 {
     int y = 1899, m = 12, d = 30;
     get_null_date(props, &y, &m, &d);
-    snprintf(hdr, n, "X-CallFromODS-NullDate: %04d-%02d-%02d\r\n", y, m, d);
+    snprintf(hdr, n, "X-CallFromCalc-NullDate: %04d-%02d-%02d\r\n", y, m, d);
 }
 
 static void finish(uno_Any *ret, const char *err, Response *r)
@@ -1898,7 +1898,7 @@ static void programmatic_name(void *pReturn, const rtl_uString *display)
     ret_ascii(pReturn, "");
 }
 
-/* ---- the function table: callfromods.functions next to this library in the extension,
+/* ---- the function table: callfromcalc.functions next to this library in the extension,
    written by functions_table in src/extension.jl. Records separated by 0x1E, fields by 0x1F:
    method, display name, description, flags ("a": asynchronous), then (name, description) per
    visible parameter. */
@@ -1911,10 +1911,10 @@ static void load_function_table(void)
     if (g_fns_loaded)
         return;
     g_fns_loaded = 1;
-    FILE *f = open_beside("callfromods.functions");
+    FILE *f = open_beside("callfromcalc.functions");
     if (!f)
     {
-        logf_("function table callfromods.functions not found");
+        logf_("function table callfromcalc.functions not found");
         return;
     }
     fseek(f, 0, SEEK_END);
@@ -2225,7 +2225,7 @@ static void finish(uno_Any *ret, const char *err, Response *r);
 static void *worker_main(void *arg)
 {
     (void)arg;
-    Conn c = { BAD_SOCK, 0, "", "", 0, "", "CALLFROMODS_ASYNC_TIMEOUT_MS", 3600000 };
+    Conn c = { BAD_SOCK, 0, "", "", 0, "", "CALLFROMCALC_ASYNC_TIMEOUT_MS", 3600000 };
     for (;;)
     {
         VLOCK();
@@ -2238,7 +2238,7 @@ static void *worker_main(void *arg)
         VUNLOCK();
 
         char hdr[320];
-        snprintf(hdr, sizeof hdr, "%sX-CallFromODS-Async: 1\r\n", v->hdr);
+        snprintf(hdr, sizeof hdr, "%sX-CallFromCalc-Async: 1\r\n", v->hdr);
         Response r;
         const char *err = julia_post(&c, "/invoke", hdr, v->body, v->body_len, &r);
         int sweep = !err && r.sweep;
@@ -2347,7 +2347,7 @@ static void async_invoke(BBuf *body, const char *hdr, uno_Any *ret)
     int start = 0;
     if (g_workers == 0)
     {
-        long n = env_long("CALLFROMODS_ASYNC_THREADS", 4);
+        long n = env_long("CALLFROMCALC_ASYNC_THREADS", 4);
         g_workers = start = (int)(n < 1 ? 1 : n > 64 ? 64 : n);
     }
     p_uno_type_any_construct(ret, &v, t_volres, NULL);
@@ -2360,7 +2360,7 @@ static void async_invoke(BBuf *body, const char *hdr, uno_Any *ret)
 /* ================================================================== sweeps
    Calc never says when a cell stops using a handle (see above), so Julia frees handles by
    mark and sweep (src/core/handles.jl): when it wants a sweep it says so in a reply
-   (X-CallFromODS-Sweep), and a sweep thread here tells Julia it begins, recalculates every
+   (X-CallFromCalc-Sweep), and a sweep thread here tells Julia it begins, recalculates every
    document that has called the add-in (XCalculatable::calculateAll, like Ctrl+Shift+F9), and
    tells Julia it has ended; Julia then frees the handles no formula asked for. */
 
@@ -2416,7 +2416,7 @@ static int recalc_document(uno_Interface *props)
 static void *sweep_main(void *arg)
 {
     (void)arg;
-    Conn c = { BAD_SOCK, 0, "", "", 0, "", "CALLFROMODS_TIMEOUT_MS", 60000 };
+    Conn c = { BAD_SOCK, 0, "", "", 0, "", "CALLFROMCALC_TIMEOUT_MS", 60000 };
     Response r;
     const char *err = julia_post(&c, "/sweep-begin", "", "", 0, &r);
     if (err || r.status != 200)
@@ -2532,7 +2532,7 @@ static void SAL_CALL addin_dispatch(uno_Interface *pThis, const typelib_TypeDesc
             ret_wbuf(pReturn, &b);
         }
     }
-    /* Descriptions: from the function table (callfromods.functions). */
+    /* Descriptions: from the function table (callfromcalc.functions). */
     else if (IS("getFunctionDescription"))
     {
         const FnInfo *fn = find_fn(*(rtl_uString **)pArgs[0]);
@@ -2623,6 +2623,6 @@ CFO_EXPORT void *SAL_CALL component_getFactory(
         logf_("resolve() failed: sal3/cppu3 functions not found");
         return NULL;
     }
-    logf_("CallFromODS add-in loaded");
+    logf_("CallFromCalc add-in loaded");
     return &g_factory.iface;
 }

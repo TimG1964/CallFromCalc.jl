@@ -35,4 +35,4 @@ jobs:
         run: |
           gh release create "$TAG" release/* \
             --target "$GITHUB_SHA" --prerelease --title "Add-in binaries ${TAG#addin-v}" \
-            --notes "Compiled CallFromODS add-ins, built from $GITHUB_SHA. The package finds them through its Artifacts.toml; nothing here needs downloading by hand."
+            --notes "Compiled CallFromCalc add-ins, built from $GITHUB_SHA. The package finds them through its Artifacts.toml; nothing here needs downloading by hand."

@@ -7,16 +7,16 @@
 # CI), has the Flatpak convert a generated .ods to CSV, and checks the results. Files are kept
 # under the home folder, which the Flatpak can see (unlike /tmp). Not part of Pkg.test.
 
-using CallFromODS, Test
-using CallFromODS: find_libreoffice, portfile
+using CallFromCalc, Test
+using CallFromCalc: find_libreoffice, portfile
 include(joinpath(@__DIR__, "e2e_common.jl"))
 
 try
 lo = find_libreoffice()
 lo.kind === :flatpak || error("Found $lo, not a Flatpak LibreOffice")
 println("unopkg: ", lo.unopkg)
-work = mkpath(joinpath(homedir(), "callfromods-e2e-flatpak"))
-ENV["CALLFROMODS_LOG"] = nativelog = joinpath(work, "native.log")   # the Flatpak sees it: it's under home
+work = mkpath(joinpath(homedir(), "callfromcalc-e2e-flatpak"))
+ENV["CALLFROMCALC_LOG"] = nativelog = joinpath(work, "native.log")   # the Flatpak sees it: it's under home
 
 @calc twice(x::Float64) = 2x
 install()                          # says it can't launch Julia, and installs with launch off
@@ -41,13 +41,13 @@ if vals != ["42", "42"]
     ci_note("unopkg list", read(ignorestatus(`$(lo.unopkg) list`), String))
     # Why the extension is "not registered": LibreOffice's own account, and what it checks.
     alog = joinpath(work, "unopkg-add.log")
-    oxt = joinpath(homedir(), ".cache", "CallFromODS", "CallFromODS.oxt")
+    oxt = joinpath(homedir(), ".cache", "CallFromCalc", "CallFromCalc.oxt")
     addout = read(ignorestatus(pipeline(`$(lo.unopkg) add --force -v --log-file $alog $oxt`; stderr=stdout)), String)
     ci_note("unopkg add -v", addout * "\n" * (isfile(alog) ? read(alog, String) : "(no log file)"))
     fp = Sys.which("flatpak")
-    sh(script) = read(ignorestatus(pipeline(`$fp run --command=sh $(CallFromODS.FLATPAK_ID) -c $script`; stderr=stdout)), String)
+    sh(script) = read(ignorestatus(pipeline(`$fp run --command=sh $(CallFromCalc.FLATPAK_ID) -c $script`; stderr=stdout)), String)
     ci_note("sandbox", sh("uname -m; ls /app/libreoffice/program | grep -i -E 'rc\$|version' ; cat /app/libreoffice/program/versionrc /app/libreoffice/program/bootstraprc 2>&1 | head -40"))
-    prof = joinpath(homedir(), ".var", "app", CallFromODS.FLATPAK_ID, "config", "libreoffice", "4", "user", "uno_packages", "cache")
+    prof = joinpath(homedir(), ".var", "app", CallFromCalc.FLATPAK_ID, "config", "libreoffice", "4", "user", "uno_packages", "cache")
     files = String[]
     isdir(prof) && for (root, _, fs) in walkdir(prof), f in fs
         p = joinpath(root, f)

@@ -1,4 +1,4 @@
-# What a host package (CallFromODS, perhaps one day CallFromExcel) tells the core about its
+# What a host package (CallFromCalc, perhaps one day CallFromExcel) tells the core about its
 # spreadsheet. Each host defines a subtype of SheetHost and methods of these functions.
 
 """

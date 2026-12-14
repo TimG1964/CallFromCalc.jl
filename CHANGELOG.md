@@ -1,18 +1,19 @@
 # Changelog
 
-All notable changes to CallFromODS.jl are recorded here.
+All notable changes to CallFromCalc.jl are recorded here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the package uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
 ### Changed
 
+- **Renamed from CallFromODS.jl to CallFromCalc.jl**: the functions run in LibreOffice Calc, whatever the file format. Everything carrying the name changes with it: the module, the repository (GitHub redirects the old URL), the extension (`org.callfromcalc.extension`) and the add-in's UNO names, so spreadsheets saved with 0.0.1 call `ORG.CALLFROMODS.CALLFROMODS.*` functions that no longer exist (re-enter those formulas); the `CALLFROMODS_*` environment variables (now `CALLFROMCALC_*`); the comms folder (`@CallFromCalc`, `~/.cache/CallFromCalc`); and the add-in files (`callfromcalc.uno.*`). Uninstall 0.0.1 first (`using CallFromODS; CallFromODS.uninstall()`), as the new extension has a different identifier. The package UUID is unchanged.
 - The repository now holds only the package, at its root: install without `subdir`.
 - CI no longer runs the Python end-to-end tests. It runs the unit tests, installs the extension into a fresh LibreOffice profile and checks `status()` and `uninstall()`, then runs the Julia end-to-end tests listed below.
 
 ### Added
 
-- The compiled add-in is published as GitHub release artifacts (tag `addin-v<version>`, built by the "Release add-in" workflow) and found through the package's `Artifacts.toml`, so installing no longer needs Zig. Each artifact holds only the library and its licence texts; a JLL will follow. A test checks that the released add-in was built from the current `native/callfromods.c`.
+- The compiled add-in is published as GitHub release artifacts (tag `addin-v<version>`, built by the "Release add-in" workflow) and found through the package's `Artifacts.toml`, so installing no longer needs Zig. Each artifact holds only the library and its licence texts; a JLL will follow. A test checks that the released add-in was built from the current `native/callfromcalc.c`.
 - `test/e2e_launch.jl`, run in CI on every platform: a headless LibreOffice converts a generated spreadsheet whose formulas call Julia, so the add-in has to start Julia; Julia must then stop once LibreOffice exits. It needs no Python or other tools.
 - `test/e2e_flatpak.jl`, run in CI on Linux: Flathub's LibreOffice calls a Julia started by hand, with the released add-in.
 - `test/e2e_sweep.jl`, run in CI on every platform: a Basic macro in a test profile drives Calc through two handle sweeps while the asynchronous workers are busy, then checks that the handle an asynchronous cell shows still works. It fails with the add-in from before the fix below.
@@ -29,7 +30,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Known limitations
 
 - The Mac App Store edition of LibreOffice (LibreOffice Vanilla) is sandboxed and not supported. LibreOffice's own signed and notarized macOS build loads the unsigned add-in: CI installs it on both kinds of Mac (Homebrew's cask is that build).
-- There is no `CallFromODS_jll` yet: the add-in comes from GitHub release artifacts. Until the package is registered, Pkg reports a "Failure" downloading each one from the Julia package server before it fetches it from GitHub.
+- There is no `CallFromCalc_jll` yet: the add-in comes from GitHub release artifacts. Until the package is registered, Pkg reports a "Failure" downloading each one from the Julia package server before it fetches it from GitHub.
 - Released add-ins cover the Tier 1 platforms only. For ARM Windows or ARM Linux, build one with `native/build.sh`.
 - With Flatpak LibreOffice, Julia must be started by hand (`serve()`). Snap is not supported.
 - Any document that uses `JLEVAL` or `JLCALL` can run arbitrary Julia code; see the README's Security section.
@@ -76,5 +77,5 @@ Until 1.0, names stored in documents may change, so a document saved now might n
 - With Flatpak LibreOffice, Julia must be started by hand (`serve()`). Snap is not supported.
 - Any document that uses `JLEVAL` or `JLCALL` can run arbitrary Julia code; see the README's Security section.
 
-[Unreleased]: https://github.com/TimG1964/CallFromODS.jl/compare/v0.0.1...HEAD
-[0.0.1]: https://github.com/TimG1964/CallFromODS.jl/releases/tag/v0.0.1
+[Unreleased]: https://github.com/TimG1964/CallFromCalc.jl/compare/v0.0.1...HEAD
+[0.0.1]: https://github.com/TimG1964/CallFromCalc.jl/releases/tag/v0.0.1

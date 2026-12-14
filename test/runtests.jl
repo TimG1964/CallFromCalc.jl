@@ -1,16 +1,16 @@
-using CallFromODS
-using CallFromODS: encode_value, decode_value, encode_failure, encode_call, decode_call, zip_bytes, crc32,
+using CallFromCalc
+using CallFromCalc: encode_value, decode_value, encode_failure, encode_call, decode_call, zip_bytes, crc32,
                    rdb_bytes, addin_interface, session_token, server_token, _nulldate, mangle, demangle,
                    sheet_functions, functions_table, REGISTRY
-using CallFromODS.SheetBridgeCore
-const Core_ = CallFromODS.SheetBridgeCore
+using CallFromCalc.SheetBridgeCore
+const Core_ = CallFromCalc.SheetBridgeCore
 using Dates
 using HTTP
 using Random
 using Test
 
 # ---------------------------------------------------------------------------------------------
-# A Julia model of the add-in's argument encoder (put_range/put_scalar in native/callfromods.c):
+# A Julia model of the add-in's argument encoder (put_range/put_scalar in native/callfromcalc.c):
 # Calc passes a range as rows of cells, each a Float64 (numbers, also booleans and dates), a
 # String (text; also every empty cell inside a range) or nothing (an omitted argument).
 function mock_cell(io, x)
@@ -75,7 +75,7 @@ toymodel(x::Float64) = (toycount[] += 1; ToyModel(x))
 toyapply(m::ToyModel, x::Float64) = m.scale * x
 toyslow(x::Float64) = (sleep(0.5); 2x)
 
-@testset "CallFromODS" begin
+@testset "CallFromCalc" begin
     @testset "encode scalars" begin
         @test encode_value(2) == [UInt8('D'); reinterpret(UInt8, [2.0])]
         @test decode_value(encode_value(0.1)) === 0.1
@@ -198,7 +198,7 @@ toyslow(x::Float64) = (sleep(0.5); 2x)
         @test mangle("JL.f_1") == "JL_1f_01"
         @test occursin(r"^[A-Za-z0-9_]+$", mangle("JL.😀é"))
         @test !occursin("__", mangle("a__b._"))
-        @test CallFromODS.sheet_name_of("jf" * mangle("JL.ab")) == "JL.ab"
+        @test CallFromCalc.sheet_name_of("jf" * mangle("JL.ab")) == "JL.ab"
         empty!(REGISTRY)
         @test_throws ArgumentError expose_to_calc(toyf; name="A1")
         @test_throws ArgumentError expose_to_calc(toyf; name="JLEVAL")
@@ -227,8 +227,8 @@ toyslow(x::Float64) = (sleep(0.5); 2x)
         rec = only(filter(r -> startswith(r, "jfJL_1toyasyncmodel"), split(functions_table(), '\x1e')))
         @test split(rec, '\x1f')[4] == "ah"
         # each Julia gets its own handle session (not one fixed when the package was precompiled)
-        sessions = Set(readchomp(`$(Base.julia_cmd()) --project=$(pkgdir(CallFromODS)) --startup-file=no -e
-                                   'using CallFromODS; print(CallFromODS.HANDLES.session)'`) for _ in 1:2)
+        sessions = Set(readchomp(`$(Base.julia_cmd()) --project=$(pkgdir(CallFromCalc)) --startup-file=no -e
+                                   'using CallFromCalc; print(CallFromCalc.HANDLES.session)'`) for _ in 1:2)
         @test length(sessions) == 2
         empty!(REGISTRY)
     end
@@ -276,42 +276,42 @@ toyslow(x::Float64) = (sleep(0.5); 2x)
     end
 
     @testset "packaging" begin
-        out = joinpath(pkgdir(CallFromODS), "native", "out")
+        out = joinpath(pkgdir(CallFromCalc), "native", "out")
         for (plat, arch) in ("windows_x86_64" => "x86_64", "linux_x86_64" => "x86_64",
                              "macosx_x86_64" => "x86_64", "macosx_aarch64" => "aarch64")
-            f = joinpath(out, plat, CallFromODS.native_library_name(plat))
-            isfile(f) && @test CallFromODS.binary_arch(f) == arch
+            f = joinpath(out, plat, CallFromCalc.native_library_name(plat))
+            isfile(f) && @test CallFromCalc.binary_arch(f) == arch
         end
-        @test CallFromODS.binary_arch(@__FILE__) === nothing
-        @test CallFromODS.native_library_name("macosx_aarch64") == "callfromods.uno.dylib"
-        withenv("CALLFROMODS_NATIVE_LIBRARY" => "/x/y.so") do
-            @test CallFromODS.native_library("linux_x86_64") == "/x/y.so"
+        @test CallFromCalc.binary_arch(@__FILE__) === nothing
+        @test CallFromCalc.native_library_name("macosx_aarch64") == "callfromcalc.uno.dylib"
+        withenv("CALLFROMCALC_NATIVE_LIBRARY" => "/x/y.so") do
+            @test CallFromCalc.native_library("linux_x86_64") == "/x/y.so"
         end
-        @test_throws ErrorException withenv(() -> CallFromODS.native_library("nowhere_x"), "CALLFROMODS_NATIVE_LIBRARY" => nothing)
-        @test string(CallFromODS.binary_platform("linux_x86_64")) == string(Base.BinaryPlatforms.Platform("x86_64", "linux"; libc="glibc"))
-        @test CallFromODS.binary_platform("nowhere_x") === nothing
+        @test_throws ErrorException withenv(() -> CallFromCalc.native_library("nowhere_x"), "CALLFROMCALC_NATIVE_LIBRARY" => nothing)
+        @test string(CallFromCalc.binary_platform("linux_x86_64")) == string(Base.BinaryPlatforms.Platform("x86_64", "linux"; libc="glibc"))
+        @test CallFromCalc.binary_platform("nowhere_x") === nothing
         # The released add-ins (Artifacts.toml) must have been built from this source: a
         # protocol change needs a new add-in release (.github/workflows/release-addin.yml).
         root = dirname(@__DIR__)
-        if isfile(CallFromODS.artifacts_toml())
+        if isfile(CallFromCalc.artifacts_toml())
             recorded = split(read(joinpath(root, "native", "addin-source.sha256"), String))[1]
-            @test recorded == bytes2hex(CallFromODS.sha256(replace(read(joinpath(root, "native", "callfromods.c"), String), "\r\n" => "\n")))   # as checked out on Windows, too
-            lib = CallFromODS.artifact_library(CallFromODS.host_platform())
+            @test recorded == bytes2hex(CallFromCalc.sha256(replace(read(joinpath(root, "native", "callfromcalc.c"), String), "\r\n" => "\n")))   # as checked out on Windows, too
+            lib = CallFromCalc.artifact_library(CallFromCalc.host_platform())
             @test lib !== nothing && isfile(lib)
         end
-        cfg = CallFromODS.addin_config(; comms_dir="/c d", launch=["julia", "-e", "1"])
+        cfg = CallFromCalc.addin_config(; comms_dir="/c d", launch=["julia", "-e", "1"])
         @test cfg == "comms_dir=/c d\nlaunch=julia\x1f-e\x1f1\n"
-        @test_throws ErrorException CallFromODS.addin_config(; comms_dir="a\nb")
-        cmd = CallFromODS.launch_command(; startup=@__FILE__)
+        @test_throws ErrorException CallFromCalc.addin_config(; comms_dir="a\nb")
+        cmd = CallFromCalc.launch_command(; startup=@__FILE__)
         @test isfile(cmd[1]) && cmd[end-1] == "-e" && occursin("serve_launched(", cmd[end]) && occursin("runtests.jl", cmd[end])
         @test any(startswith("--project="), cmd)
-        @test CallFromODS._process_alive(getpid())
-        @test CallFromODS._profile_args("/p") == [Sys.iswindows() ? "-env:UserInstallation=file:///" * replace(abspath("/p"), '\\' => '/') :
+        @test CallFromCalc._process_alive(getpid())
+        @test CallFromCalc._profile_args("/p") == [Sys.iswindows() ? "-env:UserInstallation=file:///" * replace(abspath("/p"), '\\' => '/') :
                                                   "-env:UserInstallation=file:///p"]
-        lo = try CallFromODS.find_libreoffice() catch; nothing end
+        lo = try CallFromCalc.find_libreoffice() catch; nothing end
         if lo !== nothing      # only where LibreOffice is installed
-            @test startswith(lo.platform, CallFromODS._os_name())
-            st = CallFromODS.status(; io=devnull)
+            @test startswith(lo.platform, CallFromCalc._os_name())
+            st = CallFromCalc.status(; io=devnull)
             @test st.libreoffice.program == lo.program && st.libreoffice.platform == lo.platform
         end
     end
@@ -333,7 +333,7 @@ toyslow(x::Float64) = (sleep(0.5); 2x)
 
     @testset "server" begin
         dir = mktempdir()
-        CallFromODS.comms_folder(dir)
+        CallFromCalc.comms_folder(dir)
         serve(port=28800)
         try
             lines = readlines(joinpath(dir, "Port.txt"))
@@ -341,13 +341,13 @@ toyslow(x::Float64) = (sleep(0.5); 2x)
             @test lines[2] == session_token[]
             @test lines[4] == server_token[]
             url = "http://127.0.0.1:$port"
-            hdr = ["X-CallFromODS-Token" => session_token[]]
+            hdr = ["X-CallFromCalc-Token" => session_token[]]
             r = HTTP.post("$url/eval", hdr, "1+1")
             @test decode_value(r.body) == 2.0
-            @test HTTP.header(r, "X-CallFromODS-Server") == server_token[]
+            @test HTTP.header(r, "X-CallFromCalc-Server") == server_token[]
             @test decode_value(HTTP.post("$url/eval", hdr, "\"a\" * \"b\"").body) == "ab"
             @test HTTP.post("$url/eval", hdr, "error(\"boom\")").body[1] == UInt8('X')
-            @test String(HTTP.post("$url/ping", hdr, "").body) == "CallFromODS"
+            @test String(HTTP.post("$url/ping", hdr, "").body) == "CallFromCalc"
             # /call
             @test decode_value(HTTP.post("$url/call", hdr, encode_call("sum", [1.0, 2.0, 3.5])).body) == 6.5
             @test decode_value(HTTP.post("$url/call", hdr, encode_call("sqrt.", [4.0, 9.0])).body) == [2.0, 3.0]
@@ -355,7 +355,7 @@ toyslow(x::Float64) = (sleep(0.5); 2x)
             @test HTTP.post("$url/call", hdr, encode_call("nosuchfunction", 1.0)).body[1] == UInt8('X')
             @test HTTP.post("$url/call", hdr, UInt8[1, 2, 3]).body[1] == UInt8('X')   # malformed request
             # the document's null date
-            d = HTTP.post("$url/eval", [hdr; "X-CallFromODS-NullDate" => "1904-01-01"], "Dates.Date(1904,1,2)").body
+            d = HTTP.post("$url/eval", [hdr; "X-CallFromCalc-NullDate" => "1904-01-01"], "Dates.Date(1904,1,2)").body
             @test decode_value(d) == 1.0
             @test decode_value(HTTP.post("$url/eval", hdr, "Dates.Date(1899,12,31)").body) == 1.0
             # /invoke: what the add-in sends
@@ -386,12 +386,12 @@ toyslow(x::Float64) = (sleep(0.5); 2x)
             @test inv("jlCall", "toyapply", h3, 1.0) == 3.0
             n0 = handle_count()
             r = HTTP.post("$url/invoke", hdr, encode_call(mk, 2.0))
-            @test HTTP.header(r, "X-CallFromODS-Sweep", "") == ""
+            @test HTTP.header(r, "X-CallFromCalc-Sweep", "") == ""
             sweep_handles()
             r = HTTP.post("$url/invoke", hdr, encode_call(mk, 2.0))
-            @test HTTP.header(r, "X-CallFromODS-Sweep") == "1"
+            @test HTTP.header(r, "X-CallFromCalc-Sweep") == "1"
             @test String(HTTP.post("$url/sweep-begin", hdr, "").body) != ""
-            @test HTTP.header(HTTP.post("$url/eval", hdr, "1"), "X-CallFromODS-Sweep", "") == ""
+            @test HTTP.header(HTTP.post("$url/eval", hdr, "1"), "X-CallFromCalc-Sweep", "") == ""
             @test inv(mk, 2.0) == h                                   # "recalculation" asks for h only
             @test String(HTTP.post("$url/sweep-end", hdr, "").body) == string(n0 - 1)
             @test handle_count() == 1
@@ -408,7 +408,7 @@ toyslow(x::Float64) = (sleep(0.5); 2x)
             @test toycount[] == n5 && inv(mk, 5.0) == h5 && toycount[] == n5   # kept, not remade
             # asynchronous requests run on the default thread pool, beside other calls
             expose_to_calc(toyslow; async=true)
-            ah = [hdr; "X-CallFromODS-Async" => "1"; "X-CallFromODS-NullDate" => "1904-01-01"]
+            ah = [hdr; "X-CallFromCalc-Async" => "1"; "X-CallFromCalc-NullDate" => "1904-01-01"]
             t = @async decode_value(HTTP.post("$url/invoke", ah, encode_call("jf" * mangle("JL.toyslow"), 4.0)).body)
             sleep(0.1)
             t0 = time()
@@ -419,7 +419,7 @@ toyslow(x::Float64) = (sleep(0.5); 2x)
             @test decode_value(d) == 1.0                              # null date reaches the other thread
             empty!(REGISTRY)
             # refused requests
-            @test HTTP.post("$url/eval", ["X-CallFromODS-Token" => "wrong"], "1"; status_exception=false).status == 409
+            @test HTTP.post("$url/eval", ["X-CallFromCalc-Token" => "wrong"], "1"; status_exception=false).status == 409
             @test HTTP.post("$url/eval", [], "1"; status_exception=false).status == 409
             @test HTTP.get("$url/eval", hdr; status_exception=false).status == 405
             @test HTTP.post("$url/eval", [hdr; "Origin" => "http://evil"], "1"; status_exception=false).status == 403

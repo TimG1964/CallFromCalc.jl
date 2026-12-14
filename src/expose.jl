@@ -88,7 +88,7 @@ function SheetBridgeCore.check_sheet_name(::CalcHost, name::String, is_default::
     elseif occursin(CELL_REFERENCE, first(split(name, '.')))
         throw(ArgumentError("`$name` can't be a Calc function name: Calc would read it, or its part before the first `.`, as a cell reference."))
     elseif uppercase(name) in BUILTIN_FUNCTIONS
-        throw(ArgumentError("`$name` is the name of one of CallFromODS's own functions.$how"))
+        throw(ArgumentError("`$name` is the name of one of CallFromCalc's own functions.$how"))
     end
     for other in existing
         other != name && lowercase(other) == lowercase(name) &&
@@ -119,7 +119,7 @@ Make the Julia function `f` (or the one `fn_name` names, evaluated in `Main`) ca
 Calc as a worksheet function, by default named `JL.<its name>`:
 
 - at once, as `=JL("JL.f"; args...)`;
-- as `=JL.F(args...)` after `CallFromODS.register_functions()` and a LibreOffice restart.
+- as `=JL.F(args...)` after `CallFromCalc.register_functions()` and a LibreOffice restart.
 
 Returns a sentence saying which method the Calc function follows: its argument names and
 descriptions (from the docstring, as in CallFromExcel's `expose_to_excel`), and which
@@ -149,7 +149,7 @@ expose_to_calc(f; kwargs...) = (_check_options(kwargs); expose!(REGISTRY, f; kwa
 
 function _check_options(kwargs)
     get(kwargs, :volatile, false) == true &&
-        throw(ArgumentError("`volatile=true` is not supported by CallFromODS: Calc add-in functions can't be volatile."))
+        throw(ArgumentError("`volatile=true` is not supported by CallFromCalc: Calc add-in functions can't be volatile."))
 end
 
 """
@@ -203,7 +203,7 @@ exposed_functions() = [e.name => SheetBridgeCore.method_text(e.method) for e in 
 
 A sheet name (letters of any script, digits, `_`, `.`) as an ASCII UNO identifier, reversibly:
 ASCII letters and digits stay, `_` becomes `_0`, `.` becomes `_1`, any other character `_x` +
-its hex code point + `z`. The native add-in reverses it (demangle in callfromods.c).
+its hex code point + `z`. The native add-in reverses it (demangle in callfromcalc.c).
 """
 function mangle(name::AbstractString)
     io = IOBuffer()

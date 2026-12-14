@@ -7,11 +7,11 @@
 using .UnoidlWriter
 
 # These names are stored in every .ods file that uses the functions (ODF saves a call to JLEVAL
-# as ORG.CALLFROMODS.CALLFROMODS.JLEVAL), so they are a compatibility contract once released.
-# PROVISIONAL until v1.0. They must match native/callfromods.c.
-const IMPL_NAME = "org.callfromods.CallFromODS"
-const IFACE_NAME = "org.callfromods.XCallFromODS"
-const EXTENSION_ID = "org.callfromods.extension"
+# as ORG.CALLFROMCALC.CALLFROMCALC.JLEVAL), so they are a compatibility contract once released.
+# PROVISIONAL until v1.0. They must match native/callfromcalc.c.
+const IMPL_NAME = "org.callfromcalc.CallFromCalc"
+const IFACE_NAME = "org.callfromcalc.XCallFromCalc"
+const EXTENSION_ID = "org.callfromcalc.extension"
 
 """
 One worksheet function as the extension declares it: UNO method name, display name,
@@ -30,7 +30,7 @@ SheetFunction(method, display, description, params, unotypes) =
 
 "The add-in's own functions."
 function builtin_functions()
-    [SheetFunction("jlEval", "JLEVAL", "Evaluates Julia code in the Julia session running CallFromODS.serve().",
+    [SheetFunction("jlEval", "JLEVAL", "Evaluates Julia code in the Julia session running CallFromCalc.serve().",
                    [("expression", "expression", "Julia code, as text.")], ["string"]),
      SheetFunction("jlCall", "JLCALL", "Calls a Julia function with the given arguments. A function name ending in . broadcasts.",
                    [("function", "function", "The function: a name such as \"sum\", or an expression such as \"x -> 2x\"."),
@@ -66,7 +66,7 @@ end
     functions_table(registry=REGISTRY)
 
 The names and descriptions the add-in shows in Calc's Function Wizard, as the file
-`callfromods.functions` next to the native library in the extension. Calc asks the add-in for
+`callfromcalc.functions` next to the native library in the extension. Calc asks the add-in for
 them through XAddIn (it ignores CalcAddIns.xcu for an add-in that implements XAddIn: tested in
 Phase 3), and the add-in reads this file once.
 
@@ -89,28 +89,28 @@ end
 host_platform() = "$(_os_name())_$(Sys.ARCH)"
 
 native_library_name(platform::AbstractString) =
-    startswith(platform, "windows") ? "callfromods.uno.dll" :
-    startswith(platform, "macosx") ? "callfromods.uno.dylib" : "callfromods.uno.so"
+    startswith(platform, "windows") ? "callfromcalc.uno.dll" :
+    startswith(platform, "macosx") ? "callfromcalc.uno.dylib" : "callfromcalc.uno.so"
 
 """
     native_library(platform)
 
-The add-in's native library for LibreOffice `platform`: ENV["CALLFROMODS_NATIVE_LIBRARY"] if
+The add-in's native library for LibreOffice `platform`: ENV["CALLFROMCALC_NATIVE_LIBRARY"] if
 set, else the one built by native/build.sh in a development checkout, else the released one,
 from the package's Artifacts.toml (downloaded when first needed, so a LibreOffice that differs
 from Julia's platform, e.g. under Rosetta, gets its own).
 """
 function native_library(platform::AbstractString)
-    lib = get(ENV, "CALLFROMODS_NATIVE_LIBRARY", "")
+    lib = get(ENV, "CALLFROMCALC_NATIVE_LIBRARY", "")
     isempty(lib) || return lib
     built = joinpath(dirname(@__DIR__), "native", "out", platform, native_library_name(platform))
     isfile(built) && return built
     released = artifact_library(platform)
     released === nothing || return released
-    error("No CallFromODS native library for $platform. Build it with native/build.sh (needs Zig), or set ENV[\"CALLFROMODS_NATIVE_LIBRARY\"].")
+    error("No CallFromCalc native library for $platform. Build it with native/build.sh (needs Zig), or set ENV[\"CALLFROMCALC_NATIVE_LIBRARY\"].")
 end
 
-const ADDIN_ARTIFACT = "CallFromODS_addin"
+const ADDIN_ARTIFACT = "CallFromCalc_addin"
 artifacts_toml() = joinpath(dirname(@__DIR__), "Artifacts.toml")
 
 "LibreOffice `platform` as a Julia platform, for artifact selection; `nothing` if unknown."
@@ -157,7 +157,7 @@ function description_xml(platform, version)
       <version value="$version"/>
       <platform value="$platform"/>
       <display-name>
-        <name lang="en">CallFromODS: call Julia from Calc</name>
+        <name lang="en">CallFromCalc: call Julia from Calc</name>
       </display-name>
       <dependencies>
         <l:LibreOffice-minimal-version value="7.6" d:name="LibreOffice 7.6"
@@ -171,9 +171,9 @@ function manifest_xml(platform)
     """<?xml version="1.0" encoding="UTF-8"?>
     <manifest:manifest xmlns:manifest="http://openoffice.org/2001/manifest">
       <manifest:file-entry manifest:media-type="application/vnd.sun.star.uno-typelibrary;type=RDB"
-                           manifest:full-path="callfromods.rdb"/>
+                           manifest:full-path="callfromcalc.rdb"/>
       <manifest:file-entry manifest:media-type="application/vnd.sun.star.uno-components;platform=$platform"
-                           manifest:full-path="callfromods.components"/>
+                           manifest:full-path="callfromcalc.components"/>
     </manifest:manifest>
     """
 end
@@ -239,7 +239,7 @@ end
 """
     build_extension(path; platform, library=native_library(platform), registry=REGISTRY, config="")
 
-Write the CallFromODS extension (.oxt) for LibreOffice `platform` to `path`, around the native
+Write the CallFromCalc extension (.oxt) for LibreOffice `platform` to `path`, around the native
 library `library`, with the add-in's own functions and those exposed in `registry`, and the
 add-in's settings `config` (see `addin_config`).
 """
@@ -251,10 +251,10 @@ function build_extension(path::AbstractString; platform::AbstractString=host_pla
     entries = [
         "META-INF/manifest.xml" => Vector{UInt8}(manifest_xml(platform)),
         "description.xml" => Vector{UInt8}(description_xml(platform, pkgversion(@__MODULE__))),
-        "callfromods.components" => Vector{UInt8}(components_xml(lib)),
-        "callfromods.rdb" => rdb_bytes([addin_interface(registry)]),
-        "callfromods.functions" => Vector{UInt8}(functions_table(registry)),
-        "callfromods.config" => Vector{UInt8}(config),
+        "callfromcalc.components" => Vector{UInt8}(components_xml(lib)),
+        "callfromcalc.rdb" => rdb_bytes([addin_interface(registry)]),
+        "callfromcalc.functions" => Vector{UInt8}(functions_table(registry)),
+        "callfromcalc.config" => Vector{UInt8}(config),
         lib => read(library),
     ]
     write(path, zip_bytes(entries))
@@ -264,11 +264,11 @@ end
 """
     addin_config(; comms_dir=comms_folder(), launch=String[])
 
-The add-in's settings, as the file `callfromods.config` in the extension (UTF-8, one
+The add-in's settings, as the file `callfromcalc.config` in the extension (UTF-8, one
 `key=value` per line):
 
 - `comms_dir`: the folder of Julia's port file. The environment variable
-  CALLFROMODS_COMMS_DIR, if set where LibreOffice runs, takes precedence.
+  CALLFROMCALC_COMMS_DIR, if set where LibreOffice runs, takes precedence.
 - `launch`: the command (program and arguments, separated by 0x1F) that starts Julia when a
   worksheet function finds no Julia server; empty: never start Julia.
 """
@@ -281,12 +281,12 @@ end
     launch_command(; startup=nothing, project=Base.active_project())
 
 How the add-in starts Julia: this Julia, in `project`'s environment, running
-`CallFromODS.serve_launched(startup)`, which includes the file `startup` (your `@calc`
+`CallFromCalc.serve_launched(startup)`, which includes the file `startup` (your `@calc`
 definitions), serves, and exits when LibreOffice does.
 """
 function launch_command(; startup=nothing, project=Base.active_project())
     julia = joinpath(Sys.BINDIR, Base.julia_exename())
-    code = "using CallFromODS; CallFromODS.serve_launched(" * (startup === nothing ? "nothing" : repr(abspath(startup))) * ")"
+    code = "using CallFromCalc; CallFromCalc.serve_launched(" * (startup === nothing ? "nothing" : repr(abspath(startup))) * ")"
     args = [julia, "--startup-file=no", "-e", code]
     project === nothing || insert!(args, 2, "--project=" * dirname(project))
     args
@@ -298,13 +298,13 @@ _profile_args(profile) = profile === nothing ? String[] :
 """
     install(; startup=nothing, launch=true, profile=nothing, libreoffice=find_libreoffice(), quiet=false)
 
-Install the CallFromODS extension into LibreOffice (with `unopkg add --force`), with the
+Install the CallFromCalc extension into LibreOffice (with `unopkg add --force`), with the
 functions exposed so far in this session as named worksheet functions. Close LibreOffice first;
 the extension is used from LibreOffice's next start.
 
 With `launch=true`, a worksheet function that finds no Julia server starts one: this Julia,
 in the active project, including the file `startup` (put your `@calc` definitions there), and
-exiting when LibreOffice does. Calc waits for it (up to CALLFROMODS_LAUNCH_TIMEOUT_MS,
+exiting when LibreOffice does. Calc waits for it (up to CALLFROMCALC_LAUNCH_TIMEOUT_MS,
 default 120 s) the first time. With `launch=false`, run `serve()` yourself. A Flatpak
 LibreOffice cannot start programs outside its sandbox, so it never launches Julia.
 
@@ -316,18 +316,18 @@ function install(; startup=nothing, launch::Bool=true, profile=nothing,
     lo = libreoffice
     startup === nothing || isfile(startup) || error("The startup file $startup doesn't exist.")
     if lo.kind === :flatpak && launch
-        quiet || @info "A Flatpak LibreOffice can't start Julia: run `serve()` yourself before using CallFromODS functions."
+        quiet || @info "A Flatpak LibreOffice can't start Julia: run `serve()` yourself before using CallFromCalc functions."
         launch = false
     end
     libreoffice_running() && @warn "LibreOffice seems to be running: close it, or the change will only apply once it has restarted (and unopkg may fail)."
     config = addin_config(; launch=launch ? launch_command(; startup) : String[])
     # A Flatpak LibreOffice sees the home folder but not /tmp, so build there.
-    dir = lo.kind === :flatpak ? mkpath(joinpath(homedir(), ".cache", "CallFromODS")) : mktempdir()
-    oxt = joinpath(dir, "CallFromODS.oxt")
+    dir = lo.kind === :flatpak ? mkpath(joinpath(homedir(), ".cache", "CallFromCalc")) : mktempdir()
+    oxt = joinpath(dir, "CallFromCalc.oxt")
     build_extension(oxt; platform=lo.platform, library=something(library, native_library(lo.platform)), registry, config)
     _unopkg(lo, `add --force $(_profile_args(profile)) $oxt`)
     n = length(registry)
-    quiet || @info "CallFromODS installed in $lo" * (n == 0 ? "" : ", with $n named function$(n == 1 ? "" : "s")") *
+    quiet || @info "CallFromCalc installed in $lo" * (n == 0 ? "" : ", with $n named function$(n == 1 ? "" : "s")") *
                    ". Start LibreOffice again to use it."
     nothing
 end
@@ -348,11 +348,11 @@ register_functions(; kwargs...) = install(; kwargs...)
 """
     uninstall(; profile=nothing, libreoffice=find_libreoffice())
 
-Remove the CallFromODS extension from LibreOffice. Close LibreOffice first.
+Remove the CallFromCalc extension from LibreOffice. Close LibreOffice first.
 """
 function uninstall(; profile=nothing, libreoffice::LibreOffice=find_libreoffice(), quiet::Bool=false)
     _unopkg(libreoffice, `remove $(_profile_args(profile)) $EXTENSION_ID`)
-    quiet || @info "CallFromODS removed from $libreoffice."
+    quiet || @info "CallFromCalc removed from $libreoffice."
     nothing
 end
 
@@ -440,7 +440,7 @@ running.
 function status(; profile=nothing, io::IO=stdout)
     lo = try find_libreoffice() catch e; e end
     say(ok, s) = (printstyled(io, ok ? "  ✓ " : "  ✗ "; color=ok ? :green : :red); println(io, s))
-    println(io, "CallFromODS ", pkgversion(@__MODULE__))
+    println(io, "CallFromCalc ", pkgversion(@__MODULE__))
     if lo isa Exception
         say(false, sprint(showerror, lo))
         return (libreoffice=nothing, library=nothing, installed=nothing, functions_current=false, serving=_server[] !== nothing)
@@ -451,15 +451,15 @@ function status(; profile=nothing, io::IO=stdout)
     inst = _installed_extension(lo, profile)
     current = false
     if inst === nothing
-        say(false, "the extension is not installed: run CallFromODS.install()")
+        say(false, "the extension is not installed: run CallFromCalc.install()")
     else
         same = inst.version == pkgversion(@__MODULE__)
-        say(same, "extension $(inst.version) installed" * (same ? "" : ", but this package is $(pkgversion(@__MODULE__)): run CallFromODS.install()"))
-        f = inst.folder === nothing ? "" : joinpath(inst.folder, "callfromods.functions")
+        say(same, "extension $(inst.version) installed" * (same ? "" : ", but this package is $(pkgversion(@__MODULE__)): run CallFromCalc.install()"))
+        f = inst.folder === nothing ? "" : joinpath(inst.folder, "callfromcalc.functions")
         if isfile(f)
             current = read(f, String) == functions_table()
             say(current, current ? "it registers the $(length(REGISTRY)) functions exposed now" :
-                "it registers different functions from those exposed now: run CallFromODS.register_functions() if that is not intended")
+                "it registers different functions from those exposed now: run CallFromCalc.register_functions() if that is not intended")
         end
     end
     serving = _server[] !== nothing

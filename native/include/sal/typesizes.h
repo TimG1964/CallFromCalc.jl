@@ -1,5 +1,5 @@
 /*
- * CallFromODS: a portable replacement for the LibreOffice SDK's sal/typesizes.h, which the
+ * CallFromCalc: a portable replacement for the LibreOffice SDK's sal/typesizes.h, which the
  * SDK generates for one platform (it says sizeof(long) is 4 on Windows, 8 elsewhere). These
  * values come from the compiler instead (GCC and Clang predefine __SIZEOF_*__), so the vendored
  * headers in this folder serve every platform. Not part of LibreOffice.
@@ -8,7 +8,7 @@
 #define CONFIG_TYPESIZES_H
 
 #if !defined(__SIZEOF_LONG__) || !defined(__SIZEOF_POINTER__)
-#error "CallFromODS's sal/typesizes.h needs a GCC- or Clang-compatible compiler"
+#error "CallFromCalc's sal/typesizes.h needs a GCC- or Clang-compatible compiler"
 #endif
 
 #define SAL_TYPES_ALIGNMENT2 2

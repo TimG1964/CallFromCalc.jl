@@ -7,7 +7,7 @@
 # (SheetHost) instead of module globals; names are compared case-insensitively by key; Excel's
 # name rules and types moved to the host; arguments are coerced to the method's declared types
 # (coerce.jl); trailing omitted arguments are dropped; `async` added (hosts that can compute a
-# result in the background); volatile= is recorded but not acted on by CallFromODS.
+# result in the background); volatile= is recorded but not acted on by CallFromCalc.
 
 """
     Exposed
@@ -67,7 +67,7 @@ end
     expose!(r, fn_name::AbstractString; ...)
 
 Expose `f` (or the function `fn_name` names, evaluated in `Main`) as a worksheet function.
-Returns a sentence saying which method it follows. See CallFromODS's `expose_to_calc` for the
+Returns a sentence saying which method it follows. See CallFromCalc's `expose_to_calc` for the
 options; they are CallFromExcel's `expose_to_excel` options.
 """
 function expose!(r::Registry, fn_name::AbstractString; nargs=nothing, method=nothing, kwargs...)
@@ -284,7 +284,7 @@ function prepare_args(r::Registry, e::Exposed, args::AbstractVector)
     while n > e.nrequired && args[n] === nothing
         n -= 1
     end
-    n > length(e.argnames) && throw(ArgumentError("$(e.name) takes $(length(e.argnames)) argument$(length(e.argnames) == 1 ? "" : "s") in Julia now, but the sheet passed $n. If it changed, register the functions again (CallFromODS.register_functions())."))
+    n > length(e.argnames) && throw(ArgumentError("$(e.name) takes $(length(e.argnames)) argument$(length(e.argnames) == 1 ? "" : "s") in Julia now, but the sheet passed $n. If it changed, register the functions again (CallFromCalc.register_functions())."))
     coerce_args(r.host, e, args[1:n])
 end
 

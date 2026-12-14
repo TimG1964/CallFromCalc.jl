@@ -9,17 +9,17 @@
 # LibreOffice has exited and says why in julia.log. Not part of Pkg.test: it needs LibreOffice
 # and installs into the profile it is given.
 
-using CallFromODS, Test
-using CallFromODS: find_libreoffice, comms_folder
+using CallFromCalc, Test
+using CallFromCalc: find_libreoffice, comms_folder
 
 profile = abspath(ARGS[1])
 work = mktempdir()
 comms = joinpath(work, "comms")
-ENV["CALLFROMODS_COMMS_DIR"] = comms          # where install() tells the add-in to look
+ENV["CALLFROMCALC_COMMS_DIR"] = comms          # where install() tells the add-in to look
 mkpath(comms)
 
 startup = joinpath(work, "functions.jl")
-write(startup, "using CallFromODS\n@calc twice(x::Float64) = 2x\n")
+write(startup, "using CallFromCalc\n@calc twice(x::Float64) = 2x\n")
 include(startup)
 install(; profile, startup)
 

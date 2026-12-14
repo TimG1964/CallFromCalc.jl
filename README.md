@@ -1,9 +1,9 @@
-# CallFromODS.jl
+# CallFromCalc.jl
 
 Call Julia from LibreOffice Calc worksheet formulas.
 
 ```julia
-using CallFromODS
+using CallFromCalc
 
 """
     birthday(people, days=365)
@@ -21,9 +21,9 @@ end
 
 In Calc, `=JL.BIRTHDAY(23)` then gives 0.507. The Function Wizard shows the docstring, and `=JL.BIRTHDAY(A1:A10)` broadcasts over a range.
 
-CallFromODS is independent of [CallFromExcel.jl](https://github.com/PGS62/CallFromExcel.jl), but follows its design and adapts parts of its code (MIT licence, © Philip Swannell; each adapted file says which parts). The birthday example is CallFromExcel's.
+CallFromCalc is independent of [CallFromExcel.jl](https://github.com/PGS62/CallFromExcel.jl), but follows its design and adapts parts of its code (MIT licence, © Philip Swannell; each adapted file says which parts). The birthday example is CallFromExcel's.
 
-CallFromODS is released under the MIT licence; see [LICENSE](LICENSE), which also carries CallFromExcel.jl's licence notice.
+CallFromCalc is released under the MIT licence; see [LICENSE](LICENSE), which also carries CallFromExcel.jl's licence notice.
 
 > **Status: pre-release (0.0.x).** Function names stored in documents, and the extension's identifiers, may still change before 1.0.
 
@@ -37,21 +37,21 @@ CallFromODS is released under the MIT licence; see [LICENSE](LICENSE), which als
 
 ```julia
 using Pkg
-Pkg.add(url="https://github.com/TimG1964/CallFromODS.jl")   # not yet registered
+Pkg.add(url="https://github.com/TimG1964/CallFromCalc.jl")   # not yet registered
 ```
 
 Pkg downloads the compiled add-in for your platform (a GitHub release artifact holding only the library and its licence). Close LibreOffice and run:
 
 ```julia
-using CallFromODS
-CallFromODS.install(startup="C:/path/to/myfunctions.jl")
+using CallFromCalc
+CallFromCalc.install(startup="C:/path/to/myfunctions.jl")
 ```
 
 `install` finds LibreOffice, builds the extension for LibreOffice's own platform, and installs it with LibreOffice's `unopkg`.
 
 `startup` is a file with your `@calc` definitions. When a worksheet function finds no Julia running, the add-in starts Julia in the active project. That Julia includes this file, serves Calc, and exits when LibreOffice does; Calc waits for it the first time. To start Julia yourself instead, use `install(launch=false)` and run `serve()` in your Julia session. A Flatpak LibreOffice can't start programs outside its sandbox, so with it you always run `serve()` yourself.
 
-`CallFromODS.status()` reports what was found and what is installed. `CallFromODS.uninstall()` removes the extension.
+`CallFromCalc.status()` reports what was found and what is installed. `CallFromCalc.uninstall()` removes the extension.
 
 ## Using it
 
@@ -75,14 +75,14 @@ CallFromODS.install(startup="C:/path/to/myfunctions.jl")
 - **Results:** numbers, text, `Bool`, `Date`, `missing`/`nothing` (empty), vectors and matrices (as array formulas), and `CalcError` values (`ERR_NA`, …). Any other value shows as its text. An error shows as `#JULIA: <message>`.
 - **`handle=true`** keeps the result in Julia. The cell shows a handle such as `jl:Model#3@k3x9`, and functions given that cell receive the object.
   - Recalculating with the same arguments returns the same handle.
-  - Calc never says when a cell stops using a handle, so unused handles are freed by an occasional *sweep*: a full recalculation of the documents that use CallFromODS. See `sweep_handles` and `handle_sweep_threshold`.
+  - Calc never says when a cell stops using a handle, so unused handles are freed by an occasional *sweep*: a full recalculation of the documents that use CallFromCalc. See `sweep_handles` and `handle_sweep_threshold`.
 - **`async=true`** computes in the background, so Calc stays usable. The cell shows `#N/A` until the result arrives.
   - Such functions run on another Julia thread, at the same time as other calls, so they must lock any state they share.
   - Changing `async` needs `register_functions()` and a restart.
 
 ## Security
 
-A document that calls `JLEVAL` or `JLCALL` can run any Julia code when it recalculates. LibreOffice's macro security does not cover add-in functions. Treat documents that use CallFromODS like code, and open them only from sources you trust.
+A document that calls `JLEVAL` or `JLCALL` can run any Julia code when it recalculates. LibreOffice's macro security does not cover add-in functions. Treat documents that use CallFromCalc like code, and open them only from sources you trust.
 
 - **Protected:** Julia listens only on 127.0.0.1 and answers only requests that carry the session token from its port file. That file is readable only by you on Linux and macOS, and it lives in your own temp folder on Windows. Requests from web pages are refused (the `Origin` and `Host` headers are checked). The add-in checks that it is talking to the Julia that wrote the port file.
 - **Not protected:** what a document's formulas ask Julia to do. Calc doesn't recalculate on load by default, but any edit or F9 does.
@@ -94,25 +94,25 @@ These are environment variables, read where LibreOffice runs:
 
 | Variable | Meaning | Default |
 |---|---|---|
-| `CALLFROMODS_COMMS_DIR` | Folder of Julia's port file | Set by `install`; otherwise `<temp>/@CallFromODS`, or `~/.cache/CallFromODS` on Linux |
-| `CALLFROMODS_TIMEOUT_MS` | How long a call waits for Julia | 60000 |
-| `CALLFROMODS_CONNECT_TIMEOUT_MS` | How long to wait for a connection to Julia | 500 |
-| `CALLFROMODS_LAUNCH_TIMEOUT_MS` | How long the first call waits for Julia that the add-in starts | 120000 |
-| `CALLFROMODS_ASYNC_THREADS` | How many `async` calls run at once | 4 |
-| `CALLFROMODS_ASYNC_TIMEOUT_MS` | How long an `async` call may take | 3600000 |
-| `CALLFROMODS_LOG` | A log file for the add-in | none |
+| `CALLFROMCALC_COMMS_DIR` | Folder of Julia's port file | Set by `install`; otherwise `<temp>/@CallFromCalc`, or `~/.cache/CallFromCalc` on Linux |
+| `CALLFROMCALC_TIMEOUT_MS` | How long a call waits for Julia | 60000 |
+| `CALLFROMCALC_CONNECT_TIMEOUT_MS` | How long to wait for a connection to Julia | 500 |
+| `CALLFROMCALC_LAUNCH_TIMEOUT_MS` | How long the first call waits for Julia that the add-in starts | 120000 |
+| `CALLFROMCALC_ASYNC_THREADS` | How many `async` calls run at once | 4 |
+| `CALLFROMCALC_ASYNC_TIMEOUT_MS` | How long an `async` call may take | 3600000 |
+| `CALLFROMCALC_LOG` | A log file for the add-in | none |
 
 Julia started by the add-in writes its output to `julia.log` in the comms folder.
 
 ## How it works
 
-- A small C add-in (`native/callfromods.c`) uses LibreOffice's binary-UNO C interface, so it involves no C++ ABI and no LibreOffice SDK at build time.
+- A small C add-in (`native/callfromcalc.c`) uses LibreOffice's binary-UNO C interface, so it involves no C++ ABI and no LibreOffice SDK at build time.
 - It forwards every worksheet function to Julia over a local HTTP connection. The connection is authenticated by a session token in the port file.
 - Julia decides what each function means.
 - The extension's type library and function descriptions are generated in Julia, so registering new functions never rebuilds the add-in.
 
 ## Building the add-in
 
-Releases of the compiled add-in are made by pushing a tag `addin-v<version>`: the "Release add-in" workflow builds it for every platform with [Zig](https://ziglang.org) 0.17 and publishes the artifacts, with an `Artifacts.toml` and `addin-source.sha256` to commit to the package. The tests check that `addin-source.sha256` matches `native/callfromods.c`, so a change to the add-in needs a new add-in release.
+Releases of the compiled add-in are made by pushing a tag `addin-v<version>`: the "Release add-in" workflow builds it for every platform with [Zig](https://ziglang.org) 0.17 and publishes the artifacts, with an `Artifacts.toml` and `addin-source.sha256` to commit to the package. The tests check that `addin-source.sha256` matches `native/callfromcalc.c`, so a change to the add-in needs a new add-in release.
 
 To work on the add-in, run `native/build.sh` (with Git Bash on Windows). A build in `native/out` takes precedence over the released one.

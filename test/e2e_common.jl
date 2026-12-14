@@ -1,9 +1,9 @@
 # Shared by the end-to-end tests (test/e2e_*.jl).
 
-using CallFromODS: zip_bytes, mangle
+using CallFromCalc: zip_bytes, mangle
 
 "An ODF formula calling add-in method `method` (\"jlEval\", or \"jf\" * mangle(name))."
-addin_formula(method, args) = "of:=ORG.CALLFROMODS.CALLFROMODS.$(uppercase(method))($args)"
+addin_formula(method, args) = "of:=ORG.CALLFROMCALC.CALLFROMCALC.$(uppercase(method))($args)"
 
 """
     write_ods(path, formulas)

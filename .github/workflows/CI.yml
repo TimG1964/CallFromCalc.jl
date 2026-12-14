@@ -1,4 +1,4 @@
-# CI for CallFromODS: on Julia's Tier 1 platforms, build the native add-in, install a real
+# CI for CallFromCalc: on Julia's Tier 1 platforms, build the native add-in, install a real
 # LibreOffice, run the unit tests (which then also check LibreOffice discovery), and check that
 # the extension installs into a fresh LibreOffice profile, is reported by status(), and
 # uninstalls; then end-to-end tests with a headless LibreOffice (test/e2e_*.jl), and with a
@@ -79,7 +79,7 @@ jobs:
         timeout-minutes: 10
         run: |
           julia --project=. -e '
-            using CallFromODS, Test
+            using CallFromCalc, Test
             profile = ENV["PROFILE"]
             @calc twice(x::Float64) = 2x
             install(; profile)
