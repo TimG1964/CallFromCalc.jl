@@ -10,6 +10,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **Renamed from CallFromODS.jl to CallFromCalc.jl**: the functions run in LibreOffice Calc, whatever the file format. Everything carrying the name changes with it: the module, the repository (GitHub redirects the old URL), the extension (`org.callfromcalc.extension`) and the add-in's UNO names, so spreadsheets saved with 0.0.1 call `ORG.CALLFROMODS.CALLFROMODS.*` functions that no longer exist (re-enter those formulas); the `CALLFROMODS_*` environment variables (now `CALLFROMCALC_*`); the comms folder (`@CallFromCalc`, `~/.cache/CallFromCalc`); and the add-in files (`callfromcalc.uno.*`). Uninstall 0.0.1 first (`using CallFromODS; CallFromODS.uninstall()`), as the new extension has a different identifier. The package UUID is unchanged.
 - The repository now holds only the package, at its root: install without `subdir`.
 - CI no longer runs the Python end-to-end tests. It runs the unit tests, installs the extension into a fresh LibreOffice profile and checks `status()` and `uninstall()`, then runs the Julia end-to-end tests listed below.
+- CI no longer tests on Intel macOS (GitHub is retiring its Intel Mac runners and Homebrew no longer supports them). The Intel Mac add-in is still built and released.
 
 ### Added
 

@@ -31,7 +31,7 @@ CallFromCalc is released under the MIT licence; see [LICENSE](LICENSE), which al
 
 - LibreOffice 7.6 or later, installed normally (on macOS, from libreoffice.org or Homebrew) or from Flathub. Snap and the Mac App Store edition (LibreOffice Vanilla) are sandboxed and not supported.
 - Julia 1.10 or later.
-- Platforms: Windows x86-64, Linux x86-64 (glibc) and macOS (Intel and Apple Silicon). These are Julia's Tier 1 platforms that LibreOffice is built for. CI tests each with a real LibreOffice.
+- Platforms: Windows x86-64, Linux x86-64 (glibc) and macOS (Intel and Apple Silicon). These are Julia's Tier 1 platforms that LibreOffice is built for. CI tests each with a real LibreOffice, except Intel macOS: its add-in is built and released but no longer tested, as GitHub and Homebrew are dropping Intel Macs.
 
 ## Installation
 

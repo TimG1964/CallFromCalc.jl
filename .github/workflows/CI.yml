@@ -1,4 +1,4 @@
-# CI for CallFromCalc: on Julia's Tier 1 platforms, build the native add-in, install a real
+# CI for CallFromCalc: on Julia's Tier 1 platforms except Intel macOS, build the native add-in, install a real
 # LibreOffice, run the unit tests (which then also check LibreOffice discovery), and check that
 # the extension installs into a fresh LibreOffice profile, is reported by status(), and
 # uninstalls; then end-to-end tests with a headless LibreOffice (test/e2e_*.jl), and with a
@@ -28,7 +28,6 @@ jobs:
           - { os: ubuntu-24.04,   julia: '1.10', platform: linux_x86_64 }
           - { os: windows-latest, julia: '1',    platform: windows_x86_64 }
           - { os: macos-latest,   julia: '1',    platform: macosx_aarch64 }   # Apple Silicon
-          - { os: macos-15-intel, julia: '1',    platform: macosx_x86_64 }    # Intel: GitHub retires these runners in 2027
     defaults:
       run:
         shell: bash
