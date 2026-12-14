@@ -1,7 +1,8 @@
 # CI for CallFromODS: on Julia's Tier 1 platforms, build the native add-in, install a real
 # LibreOffice, run the unit tests (which then also check LibreOffice discovery), and check that
 # the extension installs into a fresh LibreOffice profile, is reported by status(), and
-# uninstalls; then two end-to-end tests with a headless LibreOffice (test/e2e_*.jl).
+# uninstalls; then end-to-end tests with a headless LibreOffice (test/e2e_*.jl), and with a
+# Flatpak LibreOffice on Linux.
 name: CI
 on:
   push:
@@ -94,3 +95,27 @@ jobs:
       - name: End to end (a handle sweep keeps an asynchronous cell's handle)
         timeout-minutes: 15
         run: julia --project=. test/e2e_sweep.jl "$PROFILE"
+
+  flatpak:
+    # Flathub's LibreOffice, which can't start Julia: the test serves from its own Julia. Uses
+    # the released add-in (Artifacts.toml), as a user's install would.
+    name: ubuntu-24.04 / Flatpak LibreOffice
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: julia-actions/setup-julia@v3
+        with:
+          version: '1'
+      - uses: julia-actions/cache@v3
+      - name: Install Flatpak LibreOffice
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y flatpak
+          flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+          flatpak install --user -y --noninteractive flathub org.libreoffice.LibreOffice
+      - name: End to end (Flatpak LibreOffice, Julia started by hand)
+        timeout-minutes: 15
+        run: |
+          julia --project=. -e 'using Pkg; Pkg.instantiate()'
+          dbus-run-session -- julia --project=. test/e2e_flatpak.jl

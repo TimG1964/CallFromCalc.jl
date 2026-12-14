@@ -10,7 +10,7 @@
 # and installs into the profile it is given.
 
 using CallFromODS, Test
-using CallFromODS: zip_bytes, mangle, find_libreoffice, comms_folder
+using CallFromODS: find_libreoffice, comms_folder
 
 profile = abspath(ARGS[1])
 work = mktempdir()
@@ -23,32 +23,14 @@ write(startup, "using CallFromODS\n@calc twice(x::Float64) = 2x\n")
 include(startup)
 install(; profile, startup)
 
-# A spreadsheet whose cells call Julia, with no stored results.
-fn(method) = "ORG.CALLFROMODS.CALLFROMODS." * uppercase(method)
-cells = ["of:=$(fn("jlEval"))(&quot;6*7&quot;)", "of:=$(fn("jf" * mangle("JL.twice")))(21)"]
-rows = join(("<table:table-row><table:table-cell table:formula=\"$f\"/></table:table-row>" for f in cells))
-content = """<?xml version="1.0" encoding="UTF-8"?>
-<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0"
- xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0"
- xmlns:of="urn:oasis:names:tc:opendocument:xmlns:of:1.2" office:version="1.3">
-<office:body><office:spreadsheet><table:table table:name="Sheet1">$rows</table:table></office:spreadsheet></office:body>
-</office:document-content>"""
-manifest = """<?xml version="1.0" encoding="UTF-8"?>
-<manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0" manifest:version="1.3">
- <manifest:file-entry manifest:full-path="/" manifest:media-type="application/vnd.oasis.opendocument.spreadsheet"/>
- <manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"/>
-</manifest:manifest>"""
+include(joinpath(@__DIR__, "e2e_common.jl"))
 ods = joinpath(work, "launch.ods")
-write(ods, zip_bytes(["mimetype" => codeunits("application/vnd.oasis.opendocument.spreadsheet"),
-                      "content.xml" => codeunits(content), "META-INF/manifest.xml" => codeunits(manifest)]))
+write_ods(ods, FORTY_TWO)
 
 lo = find_libreoffice()
 url = "file://" * (Sys.iswindows() ? "/" * replace(profile, '\\' => '/') : profile)
 t0 = time()
-p = run(pipeline(`$(lo.soffice) -env:UserInstallation=$url --headless --convert-to csv --outdir $work $ods`;
-                 stdout=devnull, stderr=devnull); wait=false)
-timer = Timer(_ -> process_running(p) && kill(p), 300)
-wait(p); close(timer)
+p = run_limited(`$(lo.soffice) -env:UserInstallation=$url --headless --convert-to csv --outdir $work $ods`, 300)
 println("LibreOffice converted in $(round(time() - t0; digits=1)) s (exit code $(p.exitcode))")
 
 csv = joinpath(work, "launch.csv")
