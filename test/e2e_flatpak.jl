@@ -19,7 +19,13 @@ work = mkpath(joinpath(homedir(), "callfromcalc-e2e-flatpak"))
 ENV["CALLFROMCALC_LOG"] = nativelog = joinpath(work, "native.log")   # the Flatpak sees it: it's under home
 
 @calc twice(x::Float64) = 2x
-install()                          # says it can't launch Julia, and installs with launch off
+# Create the Flatpak's profile first, as the other CI jobs do: does an install into a profile
+# that LibreOffice has never started with get lost?
+if get(ENV, "FLATPAK_INIT_PROFILE", "1") == "1"
+    run_limited(`$(lo.soffice) --headless --terminate_after_init`, 300)
+    println("Profile initialised")
+end
+install()                         # says it can't launch Julia, and installs with launch off
 serve()                            # in this Julia, for the Flatpak to call
 println("Port file: ", portfile(), isfile(portfile()) ? " (exists)" : " (missing)")
 
