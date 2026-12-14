@@ -5,6 +5,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.0.2] - 2026-12-14
+
+The second pre-release. Not yet registered: install with
+`Pkg.add(url="https://github.com/TimG1964/CallFromCalc.jl", rev="v0.0.2")`.
+
 ### Changed
 
 - **Renamed from CallFromODS.jl to CallFromCalc.jl**: the functions run in LibreOffice Calc, whatever the file format. Everything carrying the name changes with it: the module, the repository (GitHub redirects the old URL), the extension (`org.callfromcalc.extension`) and the add-in's UNO names, so spreadsheets saved with 0.0.1 call `ORG.CALLFROMODS.CALLFROMODS.*` functions that no longer exist (re-enter those formulas); the `CALLFROMODS_*` environment variables (now `CALLFROMCALC_*`); the comms folder (`@CallFromCalc`, `~/.cache/CallFromCalc`); and the add-in files (`callfromcalc.uno.*`). Uninstall 0.0.1 first (`using CallFromODS; CallFromODS.uninstall()`), as the new extension has a different identifier. The package UUID is unchanged.
@@ -79,5 +84,6 @@ Until 1.0, names stored in documents may change, so a document saved now might n
 - With Flatpak LibreOffice, Julia must be started by hand (`serve()`). Snap is not supported.
 - Any document that uses `JLEVAL` or `JLCALL` can run arbitrary Julia code; see the README's Security section.
 
-[Unreleased]: https://github.com/TimG1964/CallFromCalc.jl/compare/v0.0.1...HEAD
+[Unreleased]: https://github.com/TimG1964/CallFromCalc.jl/compare/v0.0.2...HEAD
+[0.0.2]: https://github.com/TimG1964/CallFromCalc.jl/compare/v0.0.1...v0.0.2
 [0.0.1]: https://github.com/TimG1964/CallFromCalc.jl/releases/tag/v0.0.1
