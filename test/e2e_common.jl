@@ -31,10 +31,24 @@ end
 "The two test cells: JLEVAL(\"6*7\") and JL.twice(21), both 42."
 const FORTY_TWO = [addin_formula("jlEval", "&quot;6*7&quot;"), addin_formula("jf" * mangle("JL.twice"), "21")]
 
-"Run `cmd`, killing it after `limit` seconds; returns the process."
-function run_limited(cmd, limit)
-    p = run(pipeline(cmd; stdout=devnull, stderr=devnull); wait=false)
+"Run `cmd`, killing it after `limit` seconds; returns the process. Its output goes to `output`."
+function run_limited(cmd, limit; output=devnull)
+    p = run(pipeline(cmd; stdout=output, stderr=output); wait=false)
     timer = Timer(_ -> process_running(p) && kill(p), limit)
     wait(p); close(timer)
     p
+end
+
+"""
+    ci_note(title, text)
+
+Show `text` in GitHub Actions as an annotation (which the public API returns, unlike job
+logs), and print it.
+"""
+function ci_note(title, text)
+    println("--- $title\n$text\n---")
+    if get(ENV, "GITHUB_ACTIONS", "") == "true"
+        esc = replace(last(String(text), 3000), "%" => "%25", "\r" => "", "\n" => "%0A")
+        println("::notice title=$title::$esc")
+    end
 end
