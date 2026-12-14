@@ -19,6 +19,9 @@ jobs:
   test:
     name: ${{ matrix.os }} / Julia ${{ matrix.julia }}
     runs-on: ${{ matrix.os }}
+    # The pre job (the next Julia release candidate, or the current release if there is none)
+    # warns early of breakage in a coming Julia without failing the run.
+    continue-on-error: ${{ matrix.julia == 'pre' }}
     timeout-minutes: 60
     strategy:
       fail-fast: false
@@ -26,6 +29,7 @@ jobs:
         include:
           - { os: ubuntu-24.04,   julia: '1',    platform: linux_x86_64 }
           - { os: ubuntu-24.04,   julia: '1.10', platform: linux_x86_64 }
+          - { os: ubuntu-24.04,   julia: 'pre',  platform: linux_x86_64 }
           - { os: windows-latest, julia: '1',    platform: windows_x86_64 }
           - { os: macos-latest,   julia: '1',    platform: macosx_aarch64 }   # Apple Silicon
     defaults:
