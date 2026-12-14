@@ -13,6 +13,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Added
 
 - `test/e2e_launch.jl`, run in CI on every platform: a headless LibreOffice converts a generated spreadsheet whose formulas call Julia, so the add-in has to start Julia; Julia must then stop once LibreOffice exits. It needs no Python or other tools.
+- `test/e2e_sweep.jl`, run in CI on every platform: a Basic macro in a test profile drives Calc through two handle sweeps while the asynchronous workers are busy, then checks that the handle an asynchronous cell shows still works. It fails with the add-in from before the fix below.
 - A Julia started by the add-in writes to `julia.log` when it starts serving and when it exits, with the exit code.
 
 ### Fixed

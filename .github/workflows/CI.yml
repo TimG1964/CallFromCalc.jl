@@ -1,7 +1,7 @@
 # CI for CallFromODS: on Julia's Tier 1 platforms, build the native add-in, install a real
 # LibreOffice, run the unit tests (which then also check LibreOffice discovery), and check that
 # the extension installs into a fresh LibreOffice profile, is reported by status(), and
-# uninstalls.
+# uninstalls; then two end-to-end tests with a headless LibreOffice (test/e2e_*.jl).
 name: CI
 on:
   push:
@@ -90,3 +90,7 @@ jobs:
       - name: End to end (LibreOffice starts Julia, which stops when LibreOffice exits)
         timeout-minutes: 15
         run: julia --project=. test/e2e_launch.jl "$PROFILE"
+
+      - name: End to end (a handle sweep keeps an asynchronous cell's handle)
+        timeout-minutes: 15
+        run: julia --project=. test/e2e_sweep.jl "$PROFILE"
