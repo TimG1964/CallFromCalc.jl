@@ -14,6 +14,7 @@ include(joinpath(@__DIR__, "e2e_common.jl"))
 try
 lo = find_libreoffice()
 lo.kind === :flatpak || error("Found $lo, not a Flatpak LibreOffice")
+println("unopkg: ", lo.unopkg)
 work = mkpath(joinpath(homedir(), "callfromods-e2e-flatpak"))
 ENV["CALLFROMODS_LOG"] = nativelog = joinpath(work, "native.log")   # the Flatpak sees it: it's under home
 

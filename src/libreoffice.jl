@@ -109,7 +109,20 @@ function _flatpak()
     fp = Sys.which("flatpak")
     fp === nothing && return nothing
     success(pipeline(`$fp info $FLATPAK_ID`; stdout=devnull, stderr=devnull)) || return nothing
-    LibreOffice("", :flatpak, "linux_$(Sys.ARCH)", `$fp run --command=unopkg $FLATPAK_ID`, `$fp run $FLATPAK_ID`)
+    LibreOffice("", :flatpak, "linux_$(Sys.ARCH)", `$fp run --command=$(_flatpak_unopkg(fp)) $FLATPAK_ID`, `$fp run $FLATPAK_ID`)
+end
+
+"""
+Where `unopkg` is inside the Flatpak (it isn't on the sandbox's PATH): found in the app's
+files, which the sandbox mounts at /app. Flathub's build has it in /app/libreoffice/program.
+"""
+function _flatpak_unopkg(fp)
+    rels = ("libreoffice/program/unopkg", "bin/unopkg")
+    loc = try strip(read(`$fp info --show-location $FLATPAK_ID`, String)) catch; "" end
+    for rel in rels
+        isempty(loc) || ispath(joinpath(loc, "files", rel)) && return "/app/" * rel
+    end
+    "/app/" * first(rels)
 end
 
 """
