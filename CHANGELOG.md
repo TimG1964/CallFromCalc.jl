@@ -8,7 +8,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Changed
 
 - The repository now holds only the package, at its root: install without `subdir`.
-- CI no longer runs end-to-end tests with real worksheets; it runs the unit tests, then installs the extension into a fresh LibreOffice profile and checks `status()` and `uninstall()`.
+- CI no longer runs the Python end-to-end tests. It runs the unit tests, installs the extension into a fresh LibreOffice profile and checks `status()` and `uninstall()`, then runs the Julia end-to-end tests listed below.
 
 ### Added
 
@@ -23,6 +23,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Handle session tags were fixed when the package was precompiled, so they were the same in every Julia. A handle left in a cell from an earlier Julia could then name a different object instead of being reported as gone. Each Julia now gets its own tag.
 - On Linux, the watchdog could miss LibreOffice's exit: `kill(pid, 0)` also succeeds for a process that has exited but not yet been reaped (a zombie). It now checks `/proc` for that.
 - `install`, `uninstall` and `status` no longer wait forever when LibreOffice's `unopkg` blocks, as it can on Linux and macOS while LibreOffice is using the profile. Each `unopkg` call now has a time limit.
+
+### Known limitations
+
+- CI (all four Tier 1 platforms) uses a real LibreOffice: from the distribution on Linux, Homebrew on macOS, Chocolatey on Windows. LibreOffice's own signed macOS build and the sandboxed Mac App Store build have not been tried with the unsigned add-in.
+- There is no `CallFromODS_jll` yet: the add-in comes from GitHub release artifacts. Until the package is registered, Pkg reports a "Failure" downloading each one from the Julia package server before it fetches it from GitHub.
+- Released add-ins cover the Tier 1 platforms only. For ARM Windows or ARM Linux, build one with `native/build.sh`.
+- With Flatpak LibreOffice, Julia must be started by hand (`serve()`). Snap is not supported.
+- Any document that uses `JLEVAL` or `JLCALL` can run arbitrary Julia code; see the README's Security section.
+- Not yet in the General registry.
 
 ## [0.0.1] - 2026-12-13
 
@@ -60,8 +69,8 @@ Until 1.0, names stored in documents may change, so a document saved now might n
 
 ### Known limitations
 
-- Only Windows has been tested with a real LibreOffice. Linux and macOS are cross-compiled; CI for them is being brought up.
-- There is no `CallFromODS_jll` yet, so the native add-in must be built locally with Zig (`native/build.sh`).
+- Only Windows has been tested with a real LibreOffice. Linux and macOS are cross-compiled; CI for them is being brought up. (Since resolved: CI now runs a real LibreOffice on all four.)
+- There is no `CallFromODS_jll` yet, so the native add-in must be built locally with Zig (`native/build.sh`). (Since resolved: the add-in is now downloaded from GitHub release artifacts.)
 - With Flatpak LibreOffice, Julia must be started by hand (`serve()`). Snap is not supported.
 - Any document that uses `JLEVAL` or `JLCALL` can run arbitrary Julia code; see the README's Security section.
 
