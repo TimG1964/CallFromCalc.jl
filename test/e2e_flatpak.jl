@@ -39,6 +39,22 @@ if vals != ["42", "42"]
     ci_note("soffice output", isfile(out) ? read(out, String) : "(none)")
     ci_note("native.log", isfile(nativelog) ? read(nativelog, String) : "(none: the add-in did not load, or could not write there)")
     ci_note("unopkg list", read(ignorestatus(`$(lo.unopkg) list`), String))
+    # Why the extension is "not registered": LibreOffice's own account, and what it checks.
+    alog = joinpath(work, "unopkg-add.log")
+    oxt = joinpath(homedir(), ".cache", "CallFromODS", "CallFromODS.oxt")
+    addout = read(ignorestatus(pipeline(`$(lo.unopkg) add --force -v --log-file $alog $oxt`; stderr=stdout)), String)
+    ci_note("unopkg add -v", addout * "\n" * (isfile(alog) ? read(alog, String) : "(no log file)"))
+    fp = Sys.which("flatpak")
+    sh(script) = read(ignorestatus(pipeline(`$fp run --command=sh $(CallFromODS.FLATPAK_ID) -c $script`; stderr=stdout)), String)
+    ci_note("sandbox", sh("uname -m; ls /app/libreoffice/program | grep -i -E 'rc\$|version' ; cat /app/libreoffice/program/versionrc /app/libreoffice/program/bootstraprc 2>&1 | head -40"))
+    prof = joinpath(homedir(), ".var", "app", CallFromODS.FLATPAK_ID, "config", "libreoffice", "4", "user", "uno_packages", "cache")
+    files = String[]
+    isdir(prof) && for (root, _, fs) in walkdir(prof), f in fs
+        p = joinpath(root, f)
+        push!(files, p)
+        (endswith(f, ".xml") || endswith(f, "unorc") || f == "description.xml") && filesize(p) < 4000 && push!(files, read(p, String))
+    end
+    ci_note("profile uno_packages", join(files, "\n"))
 end
 @testset "Flatpak LibreOffice calls a Julia started by hand" begin
     @test isfile(csv)
