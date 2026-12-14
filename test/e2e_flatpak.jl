@@ -46,6 +46,15 @@ if vals != ["42", "42"]
     ci_note("unopkg add -v", addout * "\n" * (isfile(alog) ? read(alog, String) : "(no log file)"))
     fp = Sys.which("flatpak")
     sh(script) = read(ignorestatus(pipeline(`$fp run --command=sh $(CallFromCalc.FLATPAK_ID) -c $script`; stderr=stdout)), String)
+    # LibreOffice's own deployment log, from a re-add inside the sandbox.
+    unopkg_path = CallFromCalc._flatpak_unopkg(fp)
+    salcmd = `$fp run --env=SAL_LOG=+INFO.desktop.deployment+WARN --command=$unopkg_path $(CallFromCalc.FLATPAK_ID) add --force -v $oxt`
+    ci_note("SAL_LOG deployment", read(ignorestatus(pipeline(salcmd; stderr=stdout)), String))
+    reg = joinpath(homedir(), ".var", "app", CallFromCalc.FLATPAK_ID, "config", "libreoffice", "4", "user", "uno_packages", "cache", "registry")
+    isdir(reg) && for (root, _, fs) in walkdir(reg), f in fs
+        endswith(f, ".xml") && ci_note("registry $(relpath(joinpath(root, f), reg))", read(joinpath(root, f), String))
+    end
+    isdir(reg) || ci_note("registry", "(no $reg)")
     ci_note("sandbox", sh("uname -m; ls /app/libreoffice/program | grep -i -E 'rc\$|version' ; cat /app/libreoffice/program/versionrc /app/libreoffice/program/bootstraprc 2>&1 | head -40"))
     prof = joinpath(homedir(), ".var", "app", CallFromCalc.FLATPAK_ID, "config", "libreoffice", "4", "user", "uno_packages", "cache")
     files = String[]
