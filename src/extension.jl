@@ -96,15 +96,41 @@ native_library_name(platform::AbstractString) =
     native_library(platform)
 
 The add-in's native library for LibreOffice `platform`: ENV["CALLFROMODS_NATIVE_LIBRARY"] if
-set, else the one built by native/build.sh in a development checkout. (Released versions will
-take it from the CallFromODS_jll package; see native/build_tarballs.jl.)
+set, else the one built by native/build.sh in a development checkout, else the released one,
+from the package's Artifacts.toml (downloaded when first needed, so a LibreOffice that differs
+from Julia's platform, e.g. under Rosetta, gets its own).
 """
 function native_library(platform::AbstractString)
     lib = get(ENV, "CALLFROMODS_NATIVE_LIBRARY", "")
     isempty(lib) || return lib
     built = joinpath(dirname(@__DIR__), "native", "out", platform, native_library_name(platform))
     isfile(built) && return built
+    released = artifact_library(platform)
+    released === nothing || return released
     error("No CallFromODS native library for $platform. Build it with native/build.sh (needs Zig), or set ENV[\"CALLFROMODS_NATIVE_LIBRARY\"].")
+end
+
+const ADDIN_ARTIFACT = "CallFromODS_addin"
+artifacts_toml() = joinpath(dirname(@__DIR__), "Artifacts.toml")
+
+"LibreOffice `platform` as a Julia platform, for artifact selection; `nothing` if unknown."
+function binary_platform(platform::AbstractString)
+    platform == "windows_x86_64" ? Base.BinaryPlatforms.Platform("x86_64", "windows") :
+    platform == "linux_x86_64"   ? Base.BinaryPlatforms.Platform("x86_64", "linux"; libc="glibc") :
+    platform == "macosx_x86_64"  ? Base.BinaryPlatforms.Platform("x86_64", "macos") :
+    platform == "macosx_aarch64" ? Base.BinaryPlatforms.Platform("aarch64", "macos") : nothing
+end
+
+"The released add-in for LibreOffice `platform`, downloading it if need be; `nothing` if none."
+function artifact_library(platform::AbstractString)
+    toml = artifacts_toml()
+    bp = binary_platform(platform)
+    (isfile(toml) && bp !== nothing) || return nothing
+    meta = Artifacts.artifact_meta(ADDIN_ARTIFACT, toml; platform=bp)
+    meta === nothing && return nothing
+    dir = Pkg.Artifacts.ensure_artifact_installed(ADDIN_ARTIFACT, meta, toml; platform=bp)
+    lib = joinpath(dir, startswith(platform, "windows") ? "bin" : "lib", native_library_name(platform))
+    isfile(lib) ? lib : nothing
 end
 
 xml_escape(s) = replace(String(s), "&" => "&amp;", "<" => "&lt;", ">" => "&gt;", "\"" => "&quot;")

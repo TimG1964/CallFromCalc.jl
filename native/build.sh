@@ -5,7 +5,8 @@
 # No LibreOffice SDK or import libraries are needed: the few SDK headers used are vendored in
 # native/include (see its README), and LibreOffice's functions are resolved at run time (see
 # callfromods.c). Windows builds use the MinGW ABI, which binary UNO makes irrelevant.
-# Releases are built the same way by native/build_tarballs.jl (BinaryBuilder) for Yggdrasil.
+# Releases are built with this script by .github/workflows/release-addin.yml; native/build_tarballs.jl
+# is the recipe for a future CallFromODS_jll.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 if [ -z "${ZIG:-}" ]; then

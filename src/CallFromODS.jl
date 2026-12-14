@@ -18,6 +18,7 @@ using Random: RandomDevice, randstring
 using Sockets
 using Dates
 using SHA: sha256
+import Artifacts, Pkg
 using PrecompileTools: @setup_workload, @compile_workload
 import Logging
 

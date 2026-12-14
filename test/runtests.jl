@@ -288,6 +288,17 @@ toyslow(x::Float64) = (sleep(0.5); 2x)
             @test CallFromODS.native_library("linux_x86_64") == "/x/y.so"
         end
         @test_throws ErrorException withenv(() -> CallFromODS.native_library("nowhere_x"), "CALLFROMODS_NATIVE_LIBRARY" => nothing)
+        @test string(CallFromODS.binary_platform("linux_x86_64")) == string(Base.BinaryPlatforms.Platform("x86_64", "linux"; libc="glibc"))
+        @test CallFromODS.binary_platform("nowhere_x") === nothing
+        # The released add-ins (Artifacts.toml) must have been built from this source: a
+        # protocol change needs a new add-in release (.github/workflows/release-addin.yml).
+        root = dirname(@__DIR__)
+        if isfile(CallFromODS.artifacts_toml())
+            recorded = split(read(joinpath(root, "native", "addin-source.sha256"), String))[1]
+            @test recorded == bytes2hex(open(CallFromODS.sha256, joinpath(root, "native", "callfromods.c")))
+            lib = CallFromODS.artifact_library(CallFromODS.host_platform())
+            @test lib !== nothing && isfile(lib)
+        end
         cfg = CallFromODS.addin_config(; comms_dir="/c d", launch=["julia", "-e", "1"])
         @test cfg == "comms_dir=/c d\nlaunch=julia\x1f-e\x1f1\n"
         @test_throws ErrorException CallFromODS.addin_config(; comms_dir="a\nb")

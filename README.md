@@ -40,7 +40,7 @@ using Pkg
 Pkg.add(url="https://github.com/TimG1964/CallFromODS.jl")   # not yet registered
 ```
 
-Until the CallFromODS_jll package is published, the native add-in has to be built with [Zig](https://ziglang.org) 0.17: run `native/build.sh` in the package folder (with Git Bash on Windows). Then close LibreOffice and run:
+Pkg downloads the compiled add-in for your platform (a GitHub release artifact holding only the library and its licence). Close LibreOffice and run:
 
 ```julia
 using CallFromODS
@@ -110,3 +110,9 @@ Julia started by the add-in writes its output to `julia.log` in the comms folder
 - It forwards every worksheet function to Julia over a local HTTP connection. The connection is authenticated by a session token in the port file.
 - Julia decides what each function means.
 - The extension's type library and function descriptions are generated in Julia, so registering new functions never rebuilds the add-in.
+
+## Building the add-in
+
+Releases of the compiled add-in are made by pushing a tag `addin-v<version>`: the "Release add-in" workflow builds it for every platform with [Zig](https://ziglang.org) 0.17 and publishes the artifacts, with an `Artifacts.toml` and `addin-source.sha256` to commit to the package. The tests check that `addin-source.sha256` matches `native/callfromods.c`, so a change to the add-in needs a new add-in release.
+
+To work on the add-in, run `native/build.sh` (with Git Bash on Windows). A build in `native/out` takes precedence over the released one.
