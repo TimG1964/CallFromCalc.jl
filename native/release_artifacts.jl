@@ -46,6 +46,7 @@ for (lo, bp) in PLATFORMS
     bind_artifact!(toml, NAME, hash; platform=bp, download_info=[(url, sha)], force=true)
     println("$lo  $file  $sha")
 end
-src = bytes2hex(open(sha256, joinpath(NATIVE, "callfromods.c")))
+# With LF line endings, whatever the checkout used, as the test that compares it does.
+src = bytes2hex(sha256(replace(read(joinpath(NATIVE, "callfromods.c"), String), "\r\n" => "\n")))
 write(joinpath(outdir, "addin-source.sha256"), src * "  native/callfromods.c\n")
 println("source sha256 $src")

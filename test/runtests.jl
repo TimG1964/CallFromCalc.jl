@@ -295,7 +295,7 @@ toyslow(x::Float64) = (sleep(0.5); 2x)
         root = dirname(@__DIR__)
         if isfile(CallFromODS.artifacts_toml())
             recorded = split(read(joinpath(root, "native", "addin-source.sha256"), String))[1]
-            @test recorded == bytes2hex(open(CallFromODS.sha256, joinpath(root, "native", "callfromods.c")))
+            @test recorded == bytes2hex(CallFromODS.sha256(replace(read(joinpath(root, "native", "callfromods.c"), String), "\r\n" => "\n")))   # as checked out on Windows, too
             lib = CallFromODS.artifact_library(CallFromODS.host_platform())
             @test lib !== nothing && isfile(lib)
         end
