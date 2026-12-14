@@ -29,9 +29,9 @@ CallFromODS is released under the MIT licence; see [LICENSE](LICENSE), which als
 
 ## Requirements
 
-- LibreOffice 7.6 or later, installed normally or from Flathub (Snap is not supported).
+- LibreOffice 7.6 or later, installed normally (on macOS, from libreoffice.org or Homebrew) or from Flathub. Snap and the Mac App Store edition (LibreOffice Vanilla) are sandboxed and not supported.
 - Julia 1.10 or later.
-- Platforms: Windows x86-64, Linux x86-64 (glibc) and macOS (Intel and Apple Silicon). These are Julia's Tier 1 platforms that LibreOffice is built for. So far only Windows has been tested with a real LibreOffice. The Linux and macOS libraries are cross-compiled, and a CI workflow to test them is written but not yet run.
+- Platforms: Windows x86-64, Linux x86-64 (glibc) and macOS (Intel and Apple Silicon). These are Julia's Tier 1 platforms that LibreOffice is built for. CI tests each with a real LibreOffice.
 
 ## Installation
 

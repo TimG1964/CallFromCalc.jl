@@ -26,7 +26,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Known limitations
 
-- CI (all four Tier 1 platforms) uses a real LibreOffice: from the distribution on Linux, Homebrew on macOS, Chocolatey on Windows. LibreOffice's own signed macOS build and the sandboxed Mac App Store build have not been tried with the unsigned add-in.
+- The Mac App Store edition of LibreOffice (LibreOffice Vanilla) is sandboxed and not supported. LibreOffice's own signed and notarized macOS build loads the unsigned add-in: CI installs it on both kinds of Mac (Homebrew's cask is that build).
 - There is no `CallFromODS_jll` yet: the add-in comes from GitHub release artifacts. Until the package is registered, Pkg reports a "Failure" downloading each one from the Julia package server before it fetches it from GitHub.
 - Released add-ins cover the Tier 1 platforms only. For ARM Windows or ARM Linux, build one with `native/build.sh`.
 - With Flatpak LibreOffice, Julia must be started by hand (`serve()`). Snap is not supported.
