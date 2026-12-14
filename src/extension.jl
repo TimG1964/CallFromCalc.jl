@@ -325,6 +325,7 @@ function install(; startup=nothing, launch::Bool=true, profile=nothing,
     dir = lo.kind === :flatpak ? mkpath(joinpath(homedir(), ".cache", "CallFromCalc")) : mktempdir()
     oxt = joinpath(dir, "CallFromCalc.oxt")
     build_extension(oxt; platform=lo.platform, library=something(library, native_library(lo.platform)), registry, config)
+    _create_profile(lo, profile; quiet)
     _unopkg(lo, `add --force $(_profile_args(profile)) $oxt`)
     n = length(registry)
     quiet || @info "CallFromCalc installed in $lo" * (n == 0 ? "" : ", with $n named function$(n == 1 ? "" : "s")") *
@@ -419,6 +420,22 @@ function _scan_profile(lo::LibreOffice, profile)
         v === nothing || return (version=VersionNumber(v[1]), folder=oxt)
     end
     nothing
+end
+
+# LibreOffice's first start with a profile rebuilds it and drops any extension that unopkg had
+# registered there, so start it once first if it never has been: that start creates user/config,
+# which unopkg does not. Skipped while LibreOffice is running (install warns about that).
+function _create_profile(lo::LibreOffice, profile; quiet::Bool=false, timeout::Real=120)
+    isdir(joinpath(_user_profile(lo, profile), "config")) && return false
+    libreoffice_running() && return false
+    quiet || @info "Starting LibreOffice once, headless, to create its user profile."
+    p = run(pipeline(`$(lo.soffice) $(_profile_args(profile)) --headless --terminate_after_init`;
+                     stdout=devnull, stderr=devnull); wait=false)
+    timer = Timer(_ -> process_running(p) && kill(p, Base.SIGKILL), timeout)
+    try wait(p) finally close(timer) end
+    isdir(joinpath(_user_profile(lo, profile), "config")) ||
+        @warn "LibreOffice did not create its user profile; if CallFromCalc functions show #NAME?, start LibreOffice once and run install() again."
+    true
 end
 
 function _user_profile(lo::LibreOffice, profile)

@@ -19,13 +19,9 @@ work = mkpath(joinpath(homedir(), "callfromcalc-e2e-flatpak"))
 ENV["CALLFROMCALC_LOG"] = nativelog = joinpath(work, "native.log")   # the Flatpak sees it: it's under home
 
 @calc twice(x::Float64) = 2x
-# Create the Flatpak's profile first, as the other CI jobs do: does an install into a profile
-# that LibreOffice has never started with get lost?
-if get(ENV, "FLATPAK_INIT_PROFILE", "1") == "1"
-    run_limited(`$(lo.soffice) --headless --terminate_after_init`, 300)
-    println("Profile initialised")
-end
-install()                         # says it can't launch Julia, and installs with launch off
+# The Flatpak's profile does not exist yet: install must create it first (LibreOffice's first
+# start with a profile drops extensions that unopkg registered there).
+install()                        # says it can't launch Julia, and installs with launch off
 serve()                            # in this Julia, for the Flatpak to call
 println("Port file: ", portfile(), isfile(portfile()) ? " (exists)" : " (missing)")
 
@@ -52,10 +48,6 @@ if vals != ["42", "42"]
     ci_note("unopkg add -v", addout * "\n" * (isfile(alog) ? read(alog, String) : "(no log file)"))
     fp = Sys.which("flatpak")
     sh(script) = read(ignorestatus(pipeline(`$fp run --command=sh $(CallFromCalc.FLATPAK_ID) -c $script`; stderr=stdout)), String)
-    # LibreOffice's own deployment log, from a re-add inside the sandbox.
-    unopkg_path = CallFromCalc._flatpak_unopkg(fp)
-    salcmd = `$fp run --env=SAL_LOG=+INFO.desktop.deployment+WARN --command=$unopkg_path $(CallFromCalc.FLATPAK_ID) add --force -v $oxt`
-    ci_note("SAL_LOG deployment", read(ignorestatus(pipeline(salcmd; stderr=stdout)), String))
     reg = joinpath(homedir(), ".var", "app", CallFromCalc.FLATPAK_ID, "config", "libreoffice", "4", "user", "uno_packages", "cache", "registry")
     isdir(reg) && for (root, _, fs) in walkdir(reg), f in fs
         endswith(f, ".xml") && ci_note("registry $(relpath(joinpath(root, f), reg))", read(joinpath(root, f), String))

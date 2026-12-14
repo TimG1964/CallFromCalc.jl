@@ -21,6 +21,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- Installing into a LibreOffice profile that LibreOffice had never started (a LibreOffice never opened, or a new Flatpak) did nothing: LibreOffice's first start rebuilds the profile and drops extensions that `unopkg` had registered in it, so the functions showed `#NAME?`. `install` now starts LibreOffice once, headless, to create the profile first.
 - With a Flatpak LibreOffice, `install`, `uninstall` and `status` failed: `unopkg` is not on the sandbox's PATH. It is now run by its path in the Flatpak (`/app/libreoffice/program/unopkg` in Flathub's build).
 - A sweep could free the handle shown by a cell of an `async=true, handle=true` function. The sweep recalculates that cell, but its request goes through the add-in's worker queue, and when the workers were busy it reached Julia only after the sweep had ended. Nothing then marked the handle as in use, unless another cell passed it to Julia. During a sweep, the add-in now sends Julia a quick synchronous `/touch` for such calls, which marks the handle without computing anything. Functions that return handles carry a new `h` flag in the add-in's function table.
 - Handle session tags were fixed when the package was precompiled, so they were the same in every Julia. A handle left in a cell from an earlier Julia could then name a different object instead of being reported as gone. Each Julia now gets its own tag.
