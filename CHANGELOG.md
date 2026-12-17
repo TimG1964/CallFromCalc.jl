@@ -5,6 +5,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.0.3] - 2026-12-17
+
+The third pre-release. Not yet registered: install with
+`Pkg.add(url="https://github.com/TimG1964/CallFromCalc.jl", rev="v0.0.3")`.
+After updating, close LibreOffice and run `CallFromCalc.install()` again, with the same options as before, so that the extension and the package are the same version.
+
 ### Added
 
 - A documentation site, built with Documenter from `docs/` and modelled on CallFromExcel.jl's, with animated demos. `docs/gifs/` holds the scripts that record them, with windows sized to suit the display's scaling.
@@ -21,11 +27,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   - a container inside an array as one line of text.
 - As a result, a formula returning a table, `Dict` or other container needs to be an array formula (Ctrl+Shift+Enter). Entered with Enter alone, it shows only the first value, where it used to show the whole object as text. `string(x)` still gives text.
 - Handles are unaffected: a function exposed with `handle=true` still returns a handle, whatever its result.
-- Tables.jl and DataAPI.jl are new dependencies. The add-in is unchanged.
+- Tables.jl and DataAPI.jl are new dependencies. The compiled add-in is the same as in 0.0.2.
 
 ### Fixed
 
 - `install`, `uninstall` and `status` failed for a `profile` whose path contains a space or other character that a URL must escape.
+- CI no longer fails on Linux when Microsoft's package server, which it doesn't need, refuses a request.
 
 ## [0.0.2] - 2026-12-14
 
@@ -106,6 +113,7 @@ Until 1.0, names stored in documents may change, so a document saved now might n
 - With Flatpak LibreOffice, Julia must be started by hand (`serve()`). Snap is not supported.
 - Any document that uses `JLEVAL` or `JLCALL` can run arbitrary Julia code; see the README's Security section.
 
-[Unreleased]: https://github.com/TimG1964/CallFromCalc.jl/compare/v0.0.2...HEAD
+[Unreleased]: https://github.com/TimG1964/CallFromCalc.jl/compare/v0.0.3...HEAD
+[0.0.3]: https://github.com/TimG1964/CallFromCalc.jl/compare/v0.0.2...v0.0.3
 [0.0.2]: https://github.com/TimG1964/CallFromCalc.jl/compare/v0.0.1...v0.0.2
 [0.0.1]: https://github.com/TimG1964/CallFromCalc.jl/releases/tag/v0.0.1
