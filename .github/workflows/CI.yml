@@ -51,6 +51,8 @@ jobs:
       - name: Install LibreOffice (Linux)
         if: runner.os == 'Linux'
         run: |
+          # Not needed here, and apt-get update fails whenever Microsoft's server does.
+          { grep -rl packages.microsoft.com /etc/apt/sources.list.d || true; } | xargs -r sudo rm -f
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libreoffice-calc-nogui
           echo "LO_PROGRAM=/usr/lib/libreoffice/program" >> "$GITHUB_ENV"
@@ -113,6 +115,8 @@ jobs:
       - uses: julia-actions/cache@v3
       - name: Install Flatpak LibreOffice
         run: |
+          # Not needed here, and apt-get update fails whenever Microsoft's server does.
+          { grep -rl packages.microsoft.com /etc/apt/sources.list.d || true; } | xargs -r sudo rm -f
           sudo apt-get update
           sudo apt-get install -y flatpak
           flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
