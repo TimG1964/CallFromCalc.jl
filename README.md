@@ -88,7 +88,7 @@ CallFromCalc.install(startup="C:/path/to/myfunctions.jl")
   - empty cells for `missing`.
 
   Calc itself has no Boolean or date values; they are numbers with a format.
-- **Results:** numbers, text, `Bool`, `Date`, `missing`/`nothing` (empty), vectors and matrices (as array formulas), and `CalcError` values (`ERR_NA`, …). Any other value shows as its text. An error shows as `#JULIA: <message>`.
+- **Results:** numbers, text, `Bool`, `Date`, `missing`/`nothing` (empty), complex numbers (as Calc's `IM…` functions read them), and `CalcError` values (`ERR_NA`, …). Vectors, matrices, a `DataFrame` or other table, and dictionaries fill a range (as array formulas). Any other value shows as its text. An error shows as `#JULIA: <message>`.
 - **`handle=true`** keeps the result in Julia. The cell shows a handle such as `jl:Model#3@k3x9`, and functions given that cell receive the object.
   - Recalculating with the same arguments returns the same handle.
   - Calc never says when a cell stops using a handle, so unused handles are freed by an occasional *sweep*: a full recalculation of the documents that use CallFromCalc. See `sweep_handles` and `handle_sweep_threshold`.

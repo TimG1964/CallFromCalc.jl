@@ -3,6 +3,8 @@
 const HWND = Ptr{Cvoid}
 set_dpi_aware() = ccall((:SetProcessDpiAwarenessContext, "user32"), stdcall, Cint, (Ptr{Cvoid},), Ptr{Cvoid}(-4 % UInt))
 
+system_dpi() = Int(ccall((:GetDpiForSystem, "user32"), stdcall, UInt32, ()))
+
 function window_title(h::HWND)
     buf = zeros(UInt16, 512)
     n = ccall((:GetWindowTextW, "user32"), stdcall, Cint, (HWND, Ptr{UInt16}, Cint), h, buf, 512)

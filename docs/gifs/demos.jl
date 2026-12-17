@@ -12,7 +12,7 @@ note(ref) = "=IF(ISFORMULA($ref); \"Formula at $ref is \" & FORMULA($ref); \"\")
 step(args...; kw...) = (args, (; kw...))
 
 struct Demo
-    size::Tuple{Int,Int}          # of the recording, in pixels
+    size::Tuple{Int,Int}          # of the recording, in pixels on a display scaled to 150%
     julia::Int                    # width of the Julia window in it, or 0 for none
     widths::Dict{String,String}
     names::Dict{String,String}
@@ -72,6 +72,15 @@ const DEMOS = Dict(
     step("A17", "Matrix"), step(:row, "A18", [1, 4, 7]), step(:row, "A19", [2, 5, 8]), step(:row, "A20", [3, 6, 9]),
     step("F18", "=JLCALL(\"identity\"; A18:C20)"; array=true, after=1.5),
     step("F23", "=JLCALL(\"typeof\"; A18:C20)"; after=4)]),
+
+"tables" => Demo((1466, 1040), 0, Dict("E"=>"4.4cm"), Dict(),
+    ["A3"=>"A4", "E3"=>"E4", "E10"=>"E11", "E13"=>"E14", "E17"=>"E18"], [
+    step("A1", "Tables from Julia: shown in full, or kept in Julia as a handle"; after=1),
+    step("A4", "=JLEVAL(\"df\")"; array=true, after=2.5),
+    step("E4", "=JLEVAL(\"combine(groupby(df, :city), :units => sum)\")"; array=true, after=3),
+    step("E11", "=JL.SALES()"; after=2),
+    step("E14", "=JLCALL(\"nrow\"; E11)"; after=2),
+    step("E18", "=JLCALL(\"d -> sort(d, :units)\"; E11)"; array=true, after=4)]),
 
 "matrixarithmetic" => Demo((1206, 936), 0, Dict("A"=>"3cm"), Dict(),
     ["C6"=>"C7", "C13"=>"C14"], [

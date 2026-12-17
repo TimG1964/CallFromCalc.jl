@@ -30,6 +30,7 @@ end
                 _raw_request(p, "/invoke", encode_call("jlCall", "sum", [1.0 2.0; 3.0 4.0]); headers=nd)
                 _raw_request(p, "/invoke", encode_call("jlEval", "1+1"); headers=nd * "X-CallFromCalc-Async: 1\r\n")
                 _raw_request(p, "/invoke", encode_call("jlCall", "string", "a", 1.0, nothing, true); headers=nd)
+                _raw_request(p, "/invoke", encode_call("jlEval", "(a=[1, 2], b=[\"x\", 1-2im])"); headers=nd)
                 functions_table()
                 rdb_bytes([addin_interface()])
             catch

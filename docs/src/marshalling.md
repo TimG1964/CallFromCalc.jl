@@ -50,15 +50,22 @@ From Julia to Calc:
 |`Bool`|1 or 0: format the cell as a Boolean to show `TRUE` or `FALSE`|
 |`String`, `Char`, `Symbol`|Text|
 |`missing`, `nothing`|Empty text|
-|`Date`, `DateTime`|Its number: format the cell as a date to show it as one|
+|`Date`, `DateTime`, `Time`|Its number: format the cell as a date or time to show it as one|
+|`Day`, `Hour` and other periods of fixed length, such as the difference between two dates|The number of days. A `Month` or `Year` has no fixed length, and is text.|
+|A [complex number](@ref complex-numbers)|Text that Calc's complex-number functions read, such as `1-2i`, or a number if the imaginary part is 0|
+|An `@enum` value, `UUID`, `VersionNumber` or IP address|Text, as `string` gives it|
 |[`CalcError`](@ref): `ERR_NA`, `ERR_NUM`, `ERR_VALUE`, `ERR_DIV0`|`#N/A`, `#NUM!`, `#VALUE!`, `#DIV/0!`|
 |A vector, `Tuple` or range such as `1:10`|A column|
 |A matrix|A range of the same shape|
+|A [table](@ref tables): a `DataFrame`, a vector of `NamedTuple`s and so on|A range: the column names, with the values below|
+|A `Dict`, or a `NamedTuple` that isn't a table|Two columns: keys and values|
+|A vector of `Pair`s, or of `Tuple`s of equal length|A range with a row for each|
+|A `Set`, `keys(d)`, `values(d)`, `zip`, `enumerate`, `skipmissing` or a generator|The same as `collect` gives|
 |An empty array|Empty text|
-|Anything else - a complex number, `Dict`, `DataFrame`, `struct`, function, type, or an array of three or more dimensions|Text, as the Julia REPL shows it|
-|An array inside an array|Text, likewise|
+|Anything else - a `struct`, function, type, or an array of three or more dimensions|Text, as the Julia REPL shows it|
+|An array, `Dict` or other container inside an array or table|Text, on one line, such as `[1, 2]`|
 
-A column, row or table needs an [array formula](@ref array-formulas). To keep an object that has no good form on a worksheet in Julia, return a [handle](handles.md) to it. To show a `DataFrame` `df` as a table, return its column names above its values, as in `[permutedims(names(df)); Matrix(df)]`.
+A column, row or table needs an [array formula](@ref array-formulas). To keep an object that has no good form on a worksheet in Julia, return a [handle](handles.md) to it. To show any value as Julia's text in one cell, return `string(x)`, or `repr("text/plain", x)` for what the REPL shows.
 
 ## [Numbers from a worksheet arrive as `Float64`](@id numbers-from-a-worksheet-arrive-as-float64)
 Calc stores every number on a worksheet as a double-precision float, so numbers passed to `JLCALL` always arrive in Julia as `Float64`, even whole numbers such as `2`. This includes the results of other functions in the same formula: `=JLCALL("typeof"; JLEVAL("2"))` returns `Float64`.
@@ -86,5 +93,18 @@ A date in Calc is a number with a date format: the days since the document's _nu
 
 `Date` and `DateTime` results become numbers in the same way, using the document's own null date. An add-in can't set a cell's format, so format the cell as a date.
 
-## Complex numbers
-Complex numbers return as text in the form Julia shows them, such as `1.0 - 2.0im`. Calc's own functions for complex numbers, such as `IMREAL`, expect text like `1-2i`, and give an error for Julia's. Take the parts you need in Julia: `=JLCALL("x -> real.(eigvals(x))"; A1:C3)`.
+## [Tables](@id tables)
+A `DataFrame`, or any other table that supports [Tables.jl](https://tables.juliadata.org/stable/), returns as a range with the column names in its first row. Enter the formula as an [array formula](@ref array-formulas): with Enter alone, the cell shows only the first column's name.
+ * For the values without the names, return `Matrix(df)`.
+ * For one row of a `DataFrame`, return `df[1:1, :]`, which is still a table. `df[1, :]` is not, and shows as text.
+ * To keep a large table in Julia instead, for other formulas to use, return a [handle](handles.md) to it. Functions exposed with `handle=true` always do, whatever the type of the result.
+
+!!! details "A DataFrame as a table, and as a handle"
+    `df` is a `DataFrame` with six rows, defined in the startup file. `JL.SALES`, exposed with `handle=true`, returns a handle to it, which the last two formulas use.
+
+    ![A DataFrame returned to Calc as a table with its column names, summarised by group, and then kept in Julia behind a handle that other formulas count and sort](assets/images/tables.gif)
+
+## [Complex numbers](@id complex-numbers)
+Calc has no complex type: its functions for complex numbers, such as `IMREAL`, `IMSUM` and `IMABS`, take and return text such as `1-2i`. Complex results from Julia arrive in that form, so `=IMREAL(JLEVAL("1-2im"))` returns 1. One whose imaginary part is exactly 0 arrives as an ordinary number, so it can be used in any formula.
+
+In the other direction, a complex number on a worksheet arrives in Julia as a `String`, which `parse(ComplexF64, s)` converts. Julia can't parse Calc's short forms without a digit before the `i`, such as `1+i`; results from CallFromCalc are written `1+1i`, which both can read.

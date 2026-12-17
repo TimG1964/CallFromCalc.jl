@@ -19,6 +19,7 @@ using Sockets
 using Dates
 using SHA: sha256
 import Artifacts, Pkg
+import DataAPI, Tables
 using PrecompileTools: @setup_workload, @compile_workload
 import Logging
 

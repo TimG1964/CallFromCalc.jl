@@ -293,7 +293,15 @@ function launch_command(; startup=nothing, project=Base.active_project())
 end
 
 _profile_args(profile) = profile === nothing ? String[] :
-    ["-env:UserInstallation=" * (Sys.iswindows() ? "file:///" : "file://") * replace(abspath(profile), '\\' => '/')]
+    ["-env:UserInstallation=" * _file_url(profile)]
+
+# LibreOffice needs a proper URL: a space in the path, for one, stops it from starting.
+function _file_url(path)
+    p = replace(abspath(path), '\\' => '/')
+    keep(b) = b < 0x80 && (isletter(Char(b)) || isdigit(Char(b)) || Char(b) in "/:-._~")
+    (Sys.iswindows() ? "file:///" : "file://") *
+        join(keep(b) ? Char(b) : "%" * uppercase(string(b; base=16, pad=2)) for b in codeunits(p))
+end
 
 """
     install(; startup=nothing, launch=true, profile=nothing, libreoffice=find_libreoffice(), quiet=false)

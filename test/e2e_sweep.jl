@@ -52,7 +52,7 @@ write(joinpath(profile, "user", "basic", "Standard", "Module1.xba"), """
 """)
 
 lo = find_libreoffice()
-url = "file://" * (Sys.iswindows() ? "/" * replace(profile, '\\' => '/') : profile)
+url = CallFromCalc._file_url(profile)
 t0 = time()
 p = run(pipeline(`$(lo.soffice) -env:UserInstallation=$url --headless --norestore macro:///Standard.Module1.Main`;
                  stdout=devnull, stderr=devnull); wait=false)

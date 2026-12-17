@@ -7,7 +7,25 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
-- A documentation site, built with Documenter from `docs/` and modelled on CallFromExcel.jl's, with animated demos. `docs/gifs/` holds the scripts that record them.
+- A documentation site, built with Documenter from `docs/` and modelled on CallFromExcel.jl's, with animated demos. `docs/gifs/` holds the scripts that record them, with windows sized to suit the display's scaling.
+
+### Changed
+
+- More Julia results arrive in Calc in a form it can use, rather than as the text Julia's REPL shows:
+  - complex numbers as text that Calc's `IMREAL`, `IMSUM` and so on read, such as `1-2i`, or as a number if the imaginary part is 0;
+  - a `DataFrame`, or any other Tables.jl table, as a range with its column names in the first row;
+  - a `Dict` or `NamedTuple` as two columns, and a vector of `Pair`s or of equal-length `Tuple`s as a row for each;
+  - a `Set`, `keys(d)`, `values(d)`, `zip`, `enumerate`, `skipmissing` or a generator as the array `collect` gives;
+  - a `Time`, and periods such as `Day` and `Hour`, as a number of days;
+  - `@enum` values, `UUID`s, `VersionNumber`s and IP addresses as their plain text, and a `CategoricalValue` as the value it wraps;
+  - a container inside an array as one line of text.
+- As a result, a formula returning a table, `Dict` or other container needs to be an array formula (Ctrl+Shift+Enter). Entered with Enter alone, it shows only the first value, where it used to show the whole object as text. `string(x)` still gives text.
+- Handles are unaffected: a function exposed with `handle=true` still returns a handle, whatever its result.
+- Tables.jl and DataAPI.jl are new dependencies. The add-in is unchanged.
+
+### Fixed
+
+- `install`, `uninstall` and `status` failed for a `profile` whose path contains a space or other character that a URL must escape.
 
 ## [0.0.2] - 2026-12-14
 

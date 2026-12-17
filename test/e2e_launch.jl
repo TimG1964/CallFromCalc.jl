@@ -25,10 +25,12 @@ install(; profile, startup)
 
 include(joinpath(@__DIR__, "e2e_common.jl"))
 ods = joinpath(work, "launch.ods")
-write_ods(ods, FORTY_TWO)
+# Calc's own complex-number functions must be able to read a complex result.
+complex_cell(f) = "of:=$f(ORG.CALLFROMCALC.CALLFROMCALC.JLEVAL(&quot;42.0-2im&quot;))"
+write_ods(ods, [FORTY_TWO; complex_cell("IMREAL"); complex_cell("IMAGINARY")])
 
 lo = find_libreoffice()
-url = "file://" * (Sys.iswindows() ? "/" * replace(profile, '\\' => '/') : profile)
+url = CallFromCalc._file_url(profile)
 t0 = time()
 p = run_limited(`$(lo.soffice) -env:UserInstallation=$url --headless --convert-to csv --outdir $work $ods`, 300)
 println("LibreOffice converted in $(round(time() - t0; digits=1)) s (exit code $(p.exitcode))")
@@ -40,7 +42,7 @@ showlog() = isfile(log) ? println("--- julia.log\n", read(log, String), "---") :
     @test isfile(csv)
     vals = isfile(csv) ? strip.(readlines(csv)) : String[]
     println("CSV: ", vals)
-    @test vals == ["42", "42"]
+    @test vals == ["42", "42", "42", "-2"]
 
     # The launched Julia must notice that LibreOffice has gone, stop, and say so.
     portfile = joinpath(comms, "Port.txt")

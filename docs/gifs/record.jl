@@ -14,7 +14,7 @@ end
 
 const IMAGES = joinpath(dirname(dirname(@__DIR__)), "images")
 const PROFILE = joinpath(WORK, "profile")
-const PROFILE_ARG = "-env:UserInstallation=file:///" * replace(PROFILE, '\\' => '/')
+const PROFILE_ARG = "-env:UserInstallation=" * CallFromCalc._file_url(PROFILE)
 const ORIGIN = (40, 40)
 const BETWEEN = 0.05
 
@@ -135,8 +135,14 @@ function screenshot()
     record("birthday"; out=joinpath(IMAGES, "birthday.png"))
 end
 
+# The sizes in demos.jl are for a display scaled to 150%: the same content on this one.
+function scaled(d::Demo)
+    s(n) = 2round(Int, n * system_dpi() / 144 / 2)
+    Demo(s.(d.size), s(d.julia), d.widths, d.names, d.notes, d.steps)
+end
+
 function record(name; steps=DEMOS[name].steps, out=joinpath(IMAGES, "$name.gif"))
-    d = DEMOS[name]
+    d = scaled(DEMOS[name])
     calc, julia = open_windows(name, d)
     pid = window_pid(calc)
     video = joinpath(WORK, "$name.mkv")

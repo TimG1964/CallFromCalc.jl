@@ -74,6 +74,11 @@ end
 toymodel(x::Float64) = (toycount[] += 1; ToyModel(x))
 toyapply(m::ToyModel, x::Float64) = m.scale * x
 toyslow(x::Float64) = (sleep(0.5); 2x)
+toytable(n::Int) = (n=collect(1:n), z=[complex(k, 1) for k in 1:n])
+toydict(x::Float64) = Dict("x" => x)
+@enum ToyColour toyred toygreen
+struct ToyWrapped; x; end                       # wraps a value, as a CategoricalValue does
+CallFromCalc.DataAPI.unwrap(w::ToyWrapped) = w.x
 
 @testset "CallFromCalc" begin
     @testset "encode scalars" begin
@@ -90,7 +95,7 @@ toyslow(x::Float64) = (sleep(0.5); 2x)
         @test encode_value(1 // 4) == encode_value(0.25)
         @test encode_value(ERR_NUM) == UInt8['N', 0x02]
         @test decode_value(encode_value(String([0x61, 0xff]))) == "a�"
-        @test decode_value(encode_value(1 + 2im)) == "1 + 2im"
+        @test decode_value(encode_value(1 + 2im)) == "1+2i"
         @test encode_failure("bad") == [UInt8('X'); reinterpret(UInt8, [UInt32(3)]); codeunits("bad")]
     end
 
@@ -112,11 +117,82 @@ toyslow(x::Float64) = (sleep(0.5); 2x)
         @test decode_value(encode_value((1, "x"))) == Any[1.0, "x"]
         @test decode_value(encode_value(Float64[])) === nothing
         @test decode_value(encode_value(fill(7))) == 7.0
-        @test decode_value(encode_value([[1, 2], [3]])) == ["2-element Vector{Int64}:\n 1\n 2", "1-element Vector{Int64}:\n 3"]
+        @test decode_value(encode_value([[1, 2], [3]])) == ["[1, 2]", "[3]"]
         @test decode_value(encode_value(zeros(2, 2, 2))) isa String
         @test encode_value([NaN, 1.0])[1] == UInt8('V')   # NaN in a number block: the add-in shows #N/A
         m = rand(300, 200)
         @test decode_value(encode_value(m)) == m
+    end
+
+    @testset "encode complex numbers" begin
+        sent(x) = decode_value(encode_value(x))
+        @test sent(1.0 - 2.0im) == "1-2i"
+        @test sent(0.5 + 1e-20im) == "0.5+1E-20i"
+        @test sent(1e20 - 1.5e-7im) == "1E+20-1.5E-7i"
+        @test sent(1 + 1im) == "1+1i" && sent(im) == "0+1i"
+        @test sent(1 // 2 - 3im) == "0.5-3i"
+        @test sent(3.0 + 0.0im) === 3.0 && sent(3.0 - 0.0im) === 3.0
+        @test sent(complex(NaN, 1)) == ERR_NA && sent(complex(1, Inf)) == ERR_NUM
+        @test sent([1 + 2im, 3 + 0im]) == Any["1+2i", 3.0]
+        @test sent([1+2im 3-4im]) == ["1+2i" "3-4i"]
+        rng = MersenneTwister(7)
+        for _ in 1:1000
+            z = complex(randn(rng) * 10.0^rand(rng, -300:300), randn(rng) * 10.0^rand(rng, -300:300))
+            s = sent(z)
+            # the form Calc's parser takes: no spaces, a signed imaginary part, then i
+            @test occursin(r"^-?\d+(\.\d+)?(E[+-]\d+)?[+-]\d+(\.\d+)?(E[+-]\d+)?i$", s)
+            @test parse(ComplexF64, s) === z
+        end
+    end
+
+    @testset "encode tables and other containers" begin
+        sent(x) = decode_value(encode_value(x))
+        same(x, y) = isequal(sent(x), y)
+        # tables: the column names, then the values
+        @test same((a=[1, 2], b=["x", missing]), Any["a" "b"; 1.0 "x"; 2.0 nothing])
+        @test same([(a=1, b="x"), (a=2, b="y")], Any["a" "b"; 1.0 "x"; 2.0 "y"])
+        @test same((a=[1, 2], b=[3]), Any["a" "b"; 1.0 3.0; 2.0 nothing])       # unequal columns
+        @test same((a=Int[], b=String[]), ["a" "b"])                            # no rows
+        @test same((d=[Date(1899, 12, 31)], z=[1 - 2im]), Any["d" "z"; 1.0 "1-2i"])
+        @test same([(a=1, b=2), (a=2, b="y")], Any["a" "b"; 1.0 2.0; 2.0 "y"])
+        @test same([(a=1,), (b=2,)], ["(a = 1,)", "(b = 2,)"])                 # not a table
+        @test same(NamedTuple[], nothing)
+        # keys and values
+        @test same(Dict("a" => 1), Any["a" 1.0])
+        @test same((a=1, b="x"), Any["a" 1.0; "b" "x"])
+        @test same(Dict(), nothing) && same((;), nothing)
+        @test same("a" => 1, Any["a" 1.0])
+        @test same(["a" => 1, "b" => 2], Any["a" 1.0; "b" 2.0])
+        @test same([(1, "a"), (2, "b")], Any[1.0 "a"; 2.0 "b"])
+        @test same([(1, 2), (3,)], ["(1, 2)", "(3,)"])                          # unequal lengths
+        # what collect gives
+        @test sort(sent(Set([1, 2]))) == [1.0, 2.0] && same(Set(), nothing)
+        @test same(keys(Dict("a" => 1)), ["a"]) && same(values(Dict("a" => 1)), [1.0])
+        @test same((i^2 for i in 1:3), [1.0, 4.0, 9.0])
+        @test same((i + j for i in 1:2, j in 1:2), [2.0 3.0; 3.0 4.0])
+        @test same(skipmissing([1, missing]), [1.0])
+        @test same(zip(1:2, ["a", "b"]), Any[1.0 "a"; 2.0 "b"])
+        @test same(enumerate(["a"]), Any[1.0 "a"])
+        @test sent((i for i in Iterators.countfrom(1))) isa String              # never ends
+        # arrays don't nest: a container in an array is one line of text
+        @test same(Any[1, Dict("a" => 1), (a=1,), Set([1]), 1 => 2, (a=[1],)],
+                   Any[1.0, "Dict(\"a\" => 1)", "(a = 1,)", "Set([1])", "1 => 2", "(a = [1],)"])
+        @test same((v=[[1, 2]],), ["v"; "[1, 2]";;])
+        @test same(Union{}[], nothing) && same([], nothing)
+    end
+
+    @testset "encode durations and values with a plain text" begin
+        sent(x) = decode_value(encode_value(x))
+        @test sent(Time(12, 30)) == 12.5 / 24
+        @test sent(Date(2026, 12, 17) - Date(2026, 12, 1)) === 16.0
+        @test sent(DateTime(2026, 1, 2, 6) - DateTime(2026, 1, 1)) === 1.25
+        @test sent(Week(1)) === 7.0 && sent([Hour(6), Day(2)]) == [0.25, 2.0]
+        @test sent(Month(2)) == "2 months"                                      # no fixed length
+        @test sent(toygreen) == "toygreen" && sent([toyred]) == ["toyred"]
+        @test sent(v"1.2.3") == "1.2.3" && sent(CallFromCalc.Sockets.IPv4("127.0.0.1")) == "127.0.0.1"
+        @test sent(Base.UUID(1)) == "00000000-0000-0000-0000-000000000001"
+        @test sent(ToyWrapped("a")) == "a" && sent([ToyWrapped(1), ToyWrapped(missing)]) == [1.0, nothing]
+        @test sent(sin) isa String && sent(toymodel) isa String
     end
 
     @testset "property: ranges from Calc (mock add-in encoder)" begin
@@ -308,6 +384,7 @@ toyslow(x::Float64) = (sleep(0.5); 2x)
         @test CallFromCalc._process_alive(getpid())
         @test CallFromCalc._profile_args("/p") == [Sys.iswindows() ? "-env:UserInstallation=file:///" * replace(abspath("/p"), '\\' => '/') :
                                                   "-env:UserInstallation=file:///p"]
+        @test endswith(CallFromCalc._file_url("/a b/é"), "/a%20b/%C3%A9")
         lo = try CallFromCalc.find_libreoffice() catch; nothing end
         if lo !== nothing      # only where LibreOffice is installed
             @test startswith(lo.platform, CallFromCalc._os_name())
@@ -384,6 +461,19 @@ toyslow(x::Float64) = (sleep(0.5); 2x)
             h3 = inv(mk, 3.0)
             @test inv("jf" * mangle("JL.toyapply"), h, 5.0) == 10.0
             @test inv("jlCall", "toyapply", h3, 1.0) == 3.0
+            # handles and data are separate: handle=true gives a handle even for a result that
+            # has a form on a worksheet, and expanding the handle gives that form
+            expose_to_calc(toytable; handle=true)
+            expose_to_calc(toytable; name="JL.toytabledata")
+            expose_to_calc(toydict; handle=true)
+            ht = inv("jl", "JL.toytable", 2.0)
+            @test ht isa String && startswith(ht, "jl:NamedTuple#")
+            @test startswith(inv("jl", "JL.toydict", 2.0), "jl:Dict#")
+            @test inv("jlCall", "identity", ht) == inv("jl", "JL.toytabledata", 2.0) == Any["n" "z"; 1.0 "1+1i"; 2.0 "2+1i"]
+            @test inv("jlCall", "t -> sum(t.n)", ht) == 3.0                 # Julia gets the object
+            h = inv(mk, 2.0)                                               # (as the registry changed)
+            h3 = inv(mk, 3.0)
+            toycount[] = 3
             n0 = handle_count()
             r = HTTP.post("$url/invoke", hdr, encode_call(mk, 2.0))
             @test HTTP.header(r, "X-CallFromCalc-Sweep", "") == ""

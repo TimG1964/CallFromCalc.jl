@@ -1,6 +1,6 @@
 # Object handles
 
-Some Julia objects are large, or have no sensible representation on a worksheet: a big matrix, a fitted model, a DataFrame, a dictionary. Rather than returning such an object to Calc, a [worksheet function of your own](own_functions.md) exposed with `handle=true` keeps it in Julia and returns a _handle_, a short string naming it, such as `jl:Array#17@k3x9`. Pass the handle to any function in place of the object, and Julia receives the object itself. With these two functions in your [startup file](@ref startup-file), and registered:
+Some Julia objects are large, or have no sensible representation on a worksheet: a big matrix, a DataFrame with many rows, a fitted model. Rather than returning such an object to Calc, a [worksheet function of your own](own_functions.md) exposed with `handle=true` keeps it in Julia and returns a _handle_, a short string naming it, such as `jl:Array#17@k3x9`. Pass the handle to any function in place of the object, and Julia receives the object itself. With these two functions in your [startup file](@ref startup-file), and registered:
 
 ```julia
 using CallFromCalc, LinearAlgebra
@@ -18,6 +18,8 @@ a worksheet might have:
 |A4|`=JLCALL("maximum"; A3)`|the inverse's largest element|
 
 The matrix is built once and stays in Julia, however many formulas use it. A handle can be passed to `JLCALL`, `JL` and your own worksheet functions, including inside a range: a column of handles arrives in Julia as a vector of the objects. `=JLCALL("identity"; A1)` returns a handle's object to the worksheet as data. A handle's text is `jl:<label>#<id>@<session>`: the label is the object's type (or a label you choose, see below), for people reading the sheet, the id numbers each object, and the session identifies the Julia process holding it.
+
+Handles and data are two separate ways to return the same object, and you choose one for each function. With `handle=true` the result is always a handle, whatever its type or size; without it, the result is always data, laid out as [Marshalling](marshalling.md) describes. So a `DataFrame` can stay in Julia behind a handle while other cells show parts of it: with its handle in A1, `=JLCALL("df -> first(df, 10)"; A1)`, entered as an [array formula](@ref array-formulas), shows its first ten rows under their column names.
 
 In the demo below, `JL.SAMPLE` returns a handle to 100 million random numbers - about 95 times as many as fit in a worksheet column. `length`, `mean`, `std` and `JL.HISTOGRAM` all work on the same object in Julia, and only their small results come back to Calc. Changing σ rebuilds the sample and everything that uses it. Before recording, these lines were put in the startup file, and the two functions [registered](own_functions.md#Registering-functions):
 

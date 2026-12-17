@@ -150,7 +150,7 @@ Ranges broadcast together must have the same number of rows, or one of them a si
 `birthday` above is marked `broadcast=true`, so `=JL.BIRTHDAY(A1:A60)` returns a column of 60 probabilities, and with 365 and 366 in B1:C1, `=JL.BIRTHDAY(A1:A60; B1:C1)` - a column against a row - a 60 by 2 table. Without `broadcast=true`, `birthday` would receive A1:A60 as a vector, and fail.
 
 ### Returning a handle
-For a function whose result belongs in Julia rather than on the sheet - a fitted model, a large matrix, a dictionary - use `handle=true`, and the worksheet function returns a [handle](handles.md) to it. The same arguments give the same object, built once. With broadcasting, the handle is to the whole broadcast result. Calc's description of the function ends "Returns a handle."
+For a function whose result belongs in Julia rather than on the sheet - a fitted model, a large matrix, a big DataFrame - use `handle=true`, and the worksheet function returns a [handle](handles.md) to it. The same arguments give the same object, built once. With broadcasting, the handle is to the whole broadcast result. Calc's description of the function ends "Returns a handle."
 
 #### Example
 With

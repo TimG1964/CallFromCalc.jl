@@ -9,6 +9,7 @@
 # Provenance: the design follows CallFromExcel.jl src/encode.jl and src/decode.jl
 # (https://github.com/PGS62/CallFromExcel.jl, MIT, (c) Philip Swannell): the tag letters, which
 # Julia values map to which sheet values, and showing other values as their REPL text (wrapshow).
+# New here: the forms of complex numbers, tables, dictionaries, other containers and durations.
 # The binary format and its code are new.
 #
 # All integers are UInt32 and all numbers Float64, little-endian (the byte order of every
@@ -89,21 +90,64 @@ function write_failure(io::IO, message::AbstractString)
     write(io, T_FAIL, UInt32(ncodeunits(s)), s)
 end
 
-write_value(io::IO, x::Float64) = isnan(x) ? write(io, T_ERROR, ERR_NA.code) : write(io, T_DOUBLE, x)
-write_value(io::IO, x::Bool) = write(io, T_BOOL, UInt8(x))
-write_value(io::IO, x::Real) = write_value(io, Float64(x))
-write_value(io::IO, x::AbstractString) = (s = calc_valid(x); write(io, T_STRING, UInt32(ncodeunits(s)), s))
-write_value(io::IO, x::AbstractChar) = write_value(io, string(isvalid(x) ? x : '�'))
-write_value(io::IO, x::Symbol) = write_value(io, String(x))
-write_value(io::IO, ::Union{Nothing,Missing}) = write(io, T_EMPTY)
-write_value(io::IO, x::CalcError) = write(io, T_ERROR, x.code)
-write_value(io::IO, x::Date) = write_value(io, Float64(Dates.value(x - _nulldate[])))
-write_value(io::IO, x::DateTime) =
-    write_value(io, Dates.value(x - DateTime(_nulldate[])) / 86_400_000)
-# Anything else: what the REPL would show (as CallFromExcel's wrapshow).
-write_value(io::IO, x) = write_value(io, repl_text(x))
+# Arrays do not nest in the format, so there are two functions. write_scalar writes exactly one
+# scalar value (E, D, B, S or N) whatever it is given, and is used for array elements.
+# write_value, for a whole result, also lays containers and tables out as arrays.
+
+write_scalar(io::IO, x::Float64) = isnan(x) ? write(io, T_ERROR, ERR_NA.code) : write(io, T_DOUBLE, x)
+write_scalar(io::IO, x::Bool) = write(io, T_BOOL, UInt8(x))
+write_scalar(io::IO, x::Real) = write_scalar(io, Float64(x))
+write_scalar(io::IO, x::AbstractString) = (s = calc_valid(x); write(io, T_STRING, UInt32(ncodeunits(s)), s))
+write_scalar(io::IO, x::AbstractChar) = write_scalar(io, string(isvalid(x) ? x : '�'))
+write_scalar(io::IO, x::Symbol) = write_scalar(io, String(x))
+write_scalar(io::IO, ::Union{Nothing,Missing}) = write(io, T_EMPTY)
+write_scalar(io::IO, x::CalcError) = write(io, T_ERROR, x.code)
+write_scalar(io::IO, x::Date) = write_scalar(io, Float64(Dates.value(x - _nulldate[])))
+write_scalar(io::IO, x::DateTime) =
+    write_scalar(io, Dates.value(x - DateTime(_nulldate[])) / 86_400_000)
+# Calc's times and durations are numbers of days.
+write_scalar(io::IO, x::Time) = write_scalar(io, Dates.value(x) / 86_400_000_000_000)
+write_scalar(io::IO, x::Dates.FixedPeriod) = write_scalar(io, x / Day(1))
+# Types whose plain text (print) suits a cell better than what the REPL shows.
+write_scalar(io::IO, x::Union{Enum,Base.UUID,VersionNumber,Sockets.IPAddr}) = write_scalar(io, string(x))
+
+# A complex number: the text that Calc's IM... functions read, or a number if it is real.
+function write_scalar(io::IO, z::Complex)
+    re, im = Float64(real(z)), Float64(imag(z))
+    (isnan(re) || isnan(im)) && return write_scalar(io, ERR_NA)
+    (isinf(re) || isinf(im)) && return write_scalar(io, ERR_NUM)
+    iszero(im) ? write_scalar(io, re) : write_scalar(io, calc_complex(re, im))
+end
+
+"""
+    calc_complex(re, im)
+
+A complex number as Calc writes one, such as `1-2i` or `0.5+1E-20i`. Calc's parser allows no
+spaces. A coefficient of 1 is written out (`1+1i`; Calc also reads `1+i`), so that
+`parse(ComplexF64, s)` can read the text if it is passed back to Julia.
+"""
+calc_complex(re::Float64, im::Float64) = string(_calc_digits(re), signbit(im) ? "" : "+", _calc_digits(im), "i")
+_calc_digits(x::Float64) = replace(replace(string(x), r"\.0(?=e|$)" => ""), "e-" => "E-", "e" => "E+")
+
+# Iterables sent as the array that collect gives. They are listed because collecting just any
+# iterator could consume it (a Channel) or never end.
+const Collectable = Union{AbstractSet,Base.ValueIterator,Base.Generator,Base.SkipMissing,
+                          Iterators.Zip,Iterators.Enumerate}
+
+# A container inside an array: text, on one line.
+write_scalar(io::IO, x::Union{AbstractArray,Tuple,NamedTuple,AbstractDict,Pair,Collectable}) =
+    write_scalar(io, sprint(show, x))
+# Anything else: the value it wraps (a CategoricalValue), or what the REPL would show (as
+# CallFromExcel's wrapshow).
+function write_scalar(io::IO, x)
+    v = DataAPI.unwrap(x)
+    write_scalar(io, v === x ? repl_text(x) : v)
+end
 
 repl_text(x) = sprint(show, MIME"text/plain"(), x)
+
+write_value(io::IO, x::Union{Number,AbstractString,Symbol,Nothing,Missing}) = write_scalar(io, x)
+write_value(io::IO, x) = Tables.istable(x) ? write_table(io, x) : write_scalar(io, x)
 
 # Arrays. A vector is a column. Arrays of numbers go as raw Float64 blocks.
 function write_value(io::IO, x::AbstractVector{<:Real})
@@ -117,27 +161,73 @@ function write_value(io::IO, x::AbstractMatrix{<:Real})
     x isa Matrix{Float64} ? write(io, x) : write(io, Float64[Float64(v) for v in x])
 end
 function write_value(io::IO, x::AbstractVector)
+    Tables.istable(x) && same_names(x) && return write_table(io, x)   # such as a vector of NamedTuples
     isempty(x) && return write(io, T_EMPTY)
+    n = row_width(x)
+    n > 0 && return write_rows(io, x, n)
     write(io, T_VEC, UInt32(length(x)))
     for v in x
-        write_element(io, v)
+        write_scalar(io, v)
     end
 end
 function write_value(io::IO, x::AbstractMatrix)
     isempty(x) && return write(io, T_EMPTY)
     write(io, T_MAT, UInt32(size(x, 1)), UInt32(size(x, 2)))
     for v in x
-        write_element(io, v)
+        write_scalar(io, v)
     end
 end
 write_value(io::IO, x::Tuple) = write_value(io, collect(Any, x))
 write_value(io::IO, x::AbstractArray{<:Any,0}) = write_value(io, x[])
 # Arrays of 3 or more dimensions: as text (Calc ranges are 2-D).
-write_value(io::IO, x::AbstractArray) = write_value(io, repl_text(x))
+write_value(io::IO, x::AbstractArray) = write_scalar(io, repl_text(x))
 
-# An array element: a scalar. Arrays inside arrays are shown as text.
-write_element(io::IO, x) = write_value(io, x)
-write_element(io::IO, x::Union{AbstractArray,Tuple}) = write_value(io, repl_text(x))
+# Pairs and tuples in a vector are rows, if all have the same length.
+write_value(io::IO, x::Pair) = write_rows(io, (x,), 2)
+write_value(io::IO, x::AbstractDict) = isempty(x) ? write(io, T_EMPTY) : write_rows(io, x, 2)
+write_value(io::IO, x::NamedTuple) =
+    Tables.istable(x) ? write_table(io, x) : write_rows(io, collect(pairs(x)), 2)
+write_value(io::IO, x::Collectable) =
+    Base.IteratorSize(x) isa Base.IsInfinite ? write_scalar(io, x) : write_value(io, collect(x))
+
+# NamedTuples with different names don't make a table, though Tables.istable says they do.
+same_names(x::AbstractVector) = true
+same_names(x::AbstractVector{<:NamedTuple}) =
+    isconcretetype(eltype(x)) || (!isempty(x) && all(r -> keys(r) == keys(first(x)), x))
+
+"The length that the elements of `x` share if they are all pairs or all tuples, otherwise 0."
+function row_width(x::AbstractVector)
+    v = first(x)
+    v isa Pair && return all(r -> r isa Pair, x) ? 2 : 0
+    v isa Tuple && return all(r -> r isa Tuple && length(r) == length(v), x) ? length(v) : 0
+    0
+end
+
+# `rows`, each an iterable of `n` values, as a matrix.
+function write_rows(io::IO, rows, n::Integer)
+    m = Matrix{Any}(undef, length(rows), n)
+    for (i, row) in enumerate(rows), (j, v) in enumerate(row)
+        m[i, j] = v
+    end
+    write_value(io, m)
+end
+
+# A Tables.jl table (a DataFrame, a vector of NamedTuples...): the column names above the values.
+function write_table(io::IO, x)
+    cols = Tables.columns(x)
+    names = collect(Tables.columnnames(cols))
+    isempty(names) && return write(io, T_EMPTY)
+    data = [Tables.getcolumn(cols, name) for name in names]
+    # A NamedTuple of vectors need not have columns of equal length: short ones end in blanks.
+    m = Matrix{Any}(missing, 1 + maximum(length, data), length(names))
+    for (j, col) in enumerate(data)
+        m[1, j] = string(names[j])
+        for (i, v) in enumerate(col)
+            m[1+i, j] = v
+        end
+    end
+    write_value(io, m)
+end
 
 # ------------------------------------------------------------------ decoding
 
