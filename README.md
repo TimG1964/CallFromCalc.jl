@@ -1,6 +1,14 @@
-# CallFromCalc.jl
+# CallFromCalc.jl - call Julia from LibreOffice Calc
+
+[![Dev](https://img.shields.io/badge/docs-dev-blue.svg)](https://timg1964.github.io/CallFromCalc.jl/dev/) [![CI](https://github.com/TimG1964/CallFromCalc.jl/actions/workflows/CI.yml/badge.svg)](https://github.com/TimG1964/CallFromCalc.jl/actions/workflows/CI.yml)
 
 Call Julia from LibreOffice Calc worksheet formulas.
+
+**Documentation: https://timg1964.github.io/CallFromCalc.jl/dev/**
+
+<a href="#no-click">
+  <img src="images/demo.gif" alt="Calling Julia from Calc: eigenvalues with JLCALL, a Julia function made into the worksheet function JL.birthday with @calc, and 60 factorial in full, with the Julia REPL echoing each call" />
+</a>
 
 ```julia
 using CallFromCalc

@@ -1,0 +1,25 @@
+name: Documentation
+# Builds the documentation site (docs/make.jl) and publishes it to the gh-pages branch:
+# pushes to main update https://timg1964.github.io/CallFromCalc.jl/dev/, release tags (v*)
+# update /stable. Tags pushed by hand trigger this; tags made by another workflow with
+# GITHUB_TOKEN would not.
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: write    # push to gh-pages
+  statuses: write
+jobs:
+  docs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: julia-actions/setup-julia@v3
+        with:
+          version: '1'
+      - uses: julia-actions/julia-docdeploy@v1
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

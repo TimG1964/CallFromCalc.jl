@@ -1,0 +1,8 @@
+[deps]
+CallFromCalc = "57bff9dc-bd56-4082-8fe7-5a571b9bc3df"
+FFMPEG_jll = "b22a6f82-2f65-5046-a5b2-351ab43fb4e5"
+Random = "9a3f8284-a2c9-5f02-9a11-845980a1fd5c"
+Statistics = "10745b16-79ce-11e8-11f9-7d13ad32a3b2"
+
+[sources]
+CallFromCalc = {path = "../.."}

@@ -1,0 +1,9 @@
+[deps]
+CallFromCalc = "57bff9dc-bd56-4082-8fe7-5a571b9bc3df"
+Documenter = "e30172f5-a6a5-5a46-863b-614d45cd2de4"
+
+[sources]
+CallFromCalc = {path = ".."}
+
+[compat]
+Documenter = "1"

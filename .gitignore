@@ -3,3 +3,5 @@ Manifest.toml
 *.oxt
 .vscode/
 .DS_Store
+docs/build/
+docs/src/assets/images/

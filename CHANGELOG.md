@@ -5,6 +5,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- A documentation site, built with Documenter from `docs/` and modelled on CallFromExcel.jl's, with animated demos. `docs/gifs/` holds the scripts that record them.
+
 ## [0.0.2] - 2026-12-14
 
 The second pre-release. Not yet registered: install with

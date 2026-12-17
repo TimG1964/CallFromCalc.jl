@@ -5,7 +5,7 @@ Copyright (c) 2026 Tim Gebbels
 Portions of this software are adapted from CallFromExcel.jl
 (https://github.com/PGS62/CallFromExcel.jl), Copyright (c) 2021-2026 Philip Swannell,
 also under the MIT License. The source files that contain such code say so in their
-provenance headers.
+provenance headers. The documentation in docs/ is adapted from CallFromExcel.jl's.
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
