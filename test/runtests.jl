@@ -9,6 +9,12 @@ using HTTP
 using Random
 using Test
 
+# Each group of tests is a top-level testset, with a one-line summary. To list the testsets inside
+# each group too: Pkg.test("CallFromCalc"; test_args=["verbose=true"])
+# The groups' labels are padded to one width, longer than any label inside them, so that the
+# columns of their summaries line up.
+const VERBOSE = "verbose=true" in ARGS
+
 # ---------------------------------------------------------------------------------------------
 # A Julia model of the add-in's argument encoder (put_range/put_scalar in native/callfromcalc.c):
 # Calc passes a range as rows of cells, each a Float64 (numbers, also booleans and dates), a
@@ -50,6 +56,9 @@ randcell(rng) = (k = rand(rng, 1:10);
 
 isequalish(a, b) = isequal(a, b) && typeof(a) == typeof(b)
 
+# For a request that should fail: the server prints the error in the REPL, which is hidden here.
+quiet_post(args...) = redirect_stdout(() -> HTTP.post(args...), devnull)
+
 # A toy host, to test SheetBridgeCore on its own.
 struct ToyHost <: SheetHost end
 Core_.check_sheet_name(::ToyHost, name, is_default, existing) =
@@ -80,8 +89,8 @@ toydict(x::Float64) = Dict("x" => x)
 struct ToyWrapped; x; end                       # wraps a value, as a CategoricalValue does
 CallFromCalc.DataAPI.unwrap(w::ToyWrapped) = w.x
 
-@testset "CallFromCalc" begin
-    @testset "encode scalars" begin
+@testset verbose=VERBOSE "Values sent to Calc                           " begin
+    @testset "numbers and text" begin
         @test encode_value(2) == [UInt8('D'); reinterpret(UInt8, [2.0])]
         @test decode_value(encode_value(0.1)) === 0.1
         @test decode_value(encode_value(-0.0)) === -0.0
@@ -108,7 +117,7 @@ CallFromCalc.DataAPI.unwrap(w::ToyWrapped) = w.x
         _nulldate[] = Date(1899, 12, 30)
     end
 
-    @testset "encode arrays" begin
+    @testset "arrays" begin
         @test decode_value(encode_value([1, 2, 3])) == [1.0, 2.0, 3.0]
         @test decode_value(encode_value(1:3)) isa Vector{Float64}
         @test decode_value(encode_value([1 2; 3 4])) == [1.0 2.0; 3.0 4.0]
@@ -124,7 +133,7 @@ CallFromCalc.DataAPI.unwrap(w::ToyWrapped) = w.x
         @test decode_value(encode_value(m)) == m
     end
 
-    @testset "encode complex numbers" begin
+    @testset "complex numbers" begin
         sent(x) = decode_value(encode_value(x))
         @test sent(1.0 - 2.0im) == "1-2i"
         @test sent(0.5 + 1e-20im) == "0.5+1E-20i"
@@ -145,7 +154,7 @@ CallFromCalc.DataAPI.unwrap(w::ToyWrapped) = w.x
         end
     end
 
-    @testset "encode tables and other containers" begin
+    @testset "tables and other containers" begin
         sent(x) = decode_value(encode_value(x))
         same(x, y) = isequal(sent(x), y)
         # tables: the column names, then the values
@@ -181,7 +190,7 @@ CallFromCalc.DataAPI.unwrap(w::ToyWrapped) = w.x
         @test same(Union{}[], nothing) && same([], nothing)
     end
 
-    @testset "encode durations and values with a plain text" begin
+    @testset "durations and values with a plain text" begin
         sent(x) = decode_value(encode_value(x))
         @test sent(Time(12, 30)) == 12.5 / 24
         @test sent(Date(2026, 12, 17) - Date(2026, 12, 1)) === 16.0
@@ -194,8 +203,10 @@ CallFromCalc.DataAPI.unwrap(w::ToyWrapped) = w.x
         @test sent(ToyWrapped("a")) == "a" && sent([ToyWrapped(1), ToyWrapped(missing)]) == [1.0, nothing]
         @test sent(sin) isa String && sent(toymodel) isa String
     end
+end
 
-    @testset "property: ranges from Calc (mock add-in encoder)" begin
+@testset verbose=VERBOSE "Random values, both ways                      " begin
+    @testset "ranges from Calc (mock add-in encoder)" begin
         rng = MersenneTwister(2026)
         for trial in 1:2000
             nr, nc = rand(rng, 0:6), rand(rng, 0:6)
@@ -220,7 +231,7 @@ CallFromCalc.DataAPI.unwrap(w::ToyWrapped) = w.x
         end
     end
 
-    @testset "property: results round trip" begin
+    @testset "results round trip" begin
         rng = MersenneTwister(62)
         for trial in 1:2000
             nr, nc = rand(rng, 1:5), rand(rng, 1:5)
@@ -229,8 +240,10 @@ CallFromCalc.DataAPI.unwrap(w::ToyWrapped) = w.x
             @test isequal(decode_value(encode_value(x)), map(identity, x))
         end
     end
+end
 
-    @testset "SheetBridgeCore with a toy host" begin
+@testset verbose=VERBOSE "Exposed functions                             " begin
+    @testset "registry, with a toy host" begin
         r = Registry(ToyHost())
         msg = expose!(r, toyf)
         @test startswith(msg, "jl.toyf follows toyf(x::Real, n::Int64)")
@@ -254,7 +267,9 @@ CallFromCalc.DataAPI.unwrap(w::ToyWrapped) = w.x
         @test length(r) == 3 && r.version == 3
         @test tokens_equal("abc", "abc") && !tokens_equal("abc", "abd") && !tokens_equal("", "")
         @test startswith(friendly_error(ErrorException("boom"); io=devnull, backtrace=[]), "boom Julia REPL")
-        # coercion rules
+    end
+
+    @testset "coercion of arguments" begin
         H = ToyHost()
         @test Core_.coerce_arg(H, Int32, 4.0) === Int32(4)
         @test Core_.coerce_arg(H, Integer, 4.0) === 4
@@ -269,12 +284,15 @@ CallFromCalc.DataAPI.unwrap(w::ToyWrapped) = w.x
         @test Core_.coerce_arg(H, Float64, "x") == "x"                      # left for the MethodError
     end
 
-    @testset "Calc host: names, coercion, generated functions" begin
+    @testset "names in Calc and in the add-in" begin
         @test demangle(mangle("JL.σ_x2")) == "JL.σ_x2"
         @test mangle("JL.f_1") == "JL_1f_01"
         @test occursin(r"^[A-Za-z0-9_]+$", mangle("JL.😀é"))
         @test !occursin("__", mangle("a__b._"))
         @test CallFromCalc.sheet_name_of("jf" * mangle("JL.ab")) == "JL.ab"
+    end
+
+    @testset "functions exposed to Calc" begin
         empty!(REGISTRY)
         @test_throws ArgumentError expose_to_calc(toyf; name="A1")
         @test_throws ArgumentError expose_to_calc(toyf; name="JLEVAL")
@@ -302,15 +320,15 @@ CallFromCalc.DataAPI.unwrap(w::ToyWrapped) = w.x
         expose_to_calc(toymodel; name="JL.toyasyncmodel", handle=true, async=true)
         rec = only(filter(r -> startswith(r, "jfJL_1toyasyncmodel"), split(functions_table(), '\x1e')))
         @test split(rec, '\x1f')[4] == "ah"
-        # each Julia gets its own handle session (not one fixed when the package was precompiled)
-        sessions = Set(readchomp(`$(Base.julia_cmd()) --project=$(pkgdir(CallFromCalc)) --startup-file=no -e
-                                   'using CallFromCalc; print(CallFromCalc.HANDLES.session)'`) for _ in 1:2)
-        @test length(sessions) == 2
         empty!(REGISTRY)
     end
+end
 
-    @testset "handle store" begin
-        s = HandleStore(; threshold=3)
+@testset verbose=VERBOSE "Handles                                       " begin
+    s = HandleStore(; threshold=3)
+    local h1, h2        # made in the first testset, swept in the second
+
+    @testset "store, look up and resolve" begin
         h1 = store_handle!(s, [1, 2]; key=:a)
         @test occursin(r"^jl:Array#1@[A-Za-z0-9]{4}$", h1)
         @test is_handle_text(h1) && !is_handle_text("jl:x") && !is_handle_text(1.0)
@@ -328,6 +346,9 @@ CallFromCalc.DataAPI.unwrap(w::ToyWrapped) = w.x
         Core_.handle_label(m::ToyModel) = "Toy $(m.scale)"         # cleaned: no spaces
         @test startswith(store_handle!(s, ToyModel(3.0)), "jl:Toy_3.0#3@")
         @test handle_count(s) == 3 && size(handle_list(s)) == (4, 2)
+    end
+
+    @testset "sweep and free" begin
         # mark and sweep: only h1 is asked for during the sweep
         @test sweep_wanted(s)
         sweep_begin!(s)
@@ -351,7 +372,16 @@ CallFromCalc.DataAPI.unwrap(w::ToyWrapped) = w.x
         @test handle_count(s) == n && sweep_end!(s) == 0            # aborted: nothing freed, not sweeping
     end
 
-    @testset "packaging" begin
+    @testset "a session for each Julia" begin
+        # each Julia gets its own handle session (not one fixed when the package was precompiled)
+        sessions = Set(readchomp(`$(Base.julia_cmd()) --project=$(pkgdir(CallFromCalc)) --startup-file=no -e
+                                   'using CallFromCalc; print(CallFromCalc.HANDLES.session)'`) for _ in 1:2)
+        @test length(sessions) == 2
+    end
+end
+
+@testset verbose=VERBOSE "Add-in and extension                          " begin
+    @testset "native library" begin
         out = joinpath(pkgdir(CallFromCalc), "native", "out")
         for (plat, arch) in ("windows_x86_64" => "x86_64", "linux_x86_64" => "x86_64",
                              "macosx_x86_64" => "x86_64", "macosx_aarch64" => "aarch64")
@@ -375,6 +405,9 @@ CallFromCalc.DataAPI.unwrap(w::ToyWrapped) = w.x
             lib = CallFromCalc.artifact_library(CallFromCalc.host_platform())
             @test lib !== nothing && isfile(lib)
         end
+    end
+
+    @testset "configuration and launch" begin
         cfg = CallFromCalc.addin_config(; comms_dir="/c d", launch=["julia", "-e", "1"])
         @test cfg == "comms_dir=/c d\nlaunch=julia\x1f-e\x1f1\n"
         @test_throws ErrorException CallFromCalc.addin_config(; comms_dir="a\nb")
@@ -407,49 +440,63 @@ CallFromCalc.DataAPI.unwrap(w::ToyWrapped) = w.x
         @test occursin("jlEval", String(copy(rdb)))
         @test occursin("jlCall", String(copy(rdb)))
     end
+end
 
-    @testset "server" begin
-        dir = mktempdir()
-        CallFromCalc.comms_folder(dir)
-        serve(port=28800)
-        try
-            lines = readlines(joinpath(dir, "Port.txt"))
-            port = parse(Int, lines[1])
-            @test lines[2] == session_token[]
-            @test lines[4] == server_token[]
-            url = "http://127.0.0.1:$port"
-            hdr = ["X-CallFromCalc-Token" => session_token[]]
+@testset verbose=VERBOSE "Server                                        " begin
+    dir = mktempdir()
+    CallFromCalc.comms_folder(dir)
+    serve(port=28800)
+    try
+        lines = readlines(joinpath(dir, "Port.txt"))
+        port = parse(Int, lines[1])
+        @test lines[2] == session_token[]
+        @test lines[4] == server_token[]
+        url = "http://127.0.0.1:$port"
+        hdr = ["X-CallFromCalc-Token" => session_token[]]
+
+        @testset "eval and ping" begin
             r = HTTP.post("$url/eval", hdr, "1+1")
             @test decode_value(r.body) == 2.0
             @test HTTP.header(r, "X-CallFromCalc-Server") == server_token[]
             @test decode_value(HTTP.post("$url/eval", hdr, "\"a\" * \"b\"").body) == "ab"
-            @test HTTP.post("$url/eval", hdr, "error(\"boom\")").body[1] == UInt8('X')
+            @test quiet_post("$url/eval", hdr, "error(\"boom\")").body[1] == UInt8('X')
             @test String(HTTP.post("$url/ping", hdr, "").body) == "CallFromCalc"
-            # /call
+        end
+
+        @testset "call" begin
             @test decode_value(HTTP.post("$url/call", hdr, encode_call("sum", [1.0, 2.0, 3.5])).body) == 6.5
             @test decode_value(HTTP.post("$url/call", hdr, encode_call("sqrt.", [4.0, 9.0])).body) == [2.0, 3.0]
             @test decode_value(HTTP.post("$url/call", hdr, encode_call("x -> 2x", 21.0)).body) == 42.0
-            @test HTTP.post("$url/call", hdr, encode_call("nosuchfunction", 1.0)).body[1] == UInt8('X')
-            @test HTTP.post("$url/call", hdr, UInt8[1, 2, 3]).body[1] == UInt8('X')   # malformed request
-            # the document's null date
+            @test quiet_post("$url/call", hdr, encode_call("nosuchfunction", 1.0)).body[1] == UInt8('X')
+            @test quiet_post("$url/call", hdr, UInt8[1, 2, 3]).body[1] == UInt8('X')   # malformed request
+        end
+
+        @testset "null date" begin
             d = HTTP.post("$url/eval", [hdr; "X-CallFromCalc-NullDate" => "1904-01-01"], "Dates.Date(1904,1,2)").body
             @test decode_value(d) == 1.0
             @test decode_value(HTTP.post("$url/eval", hdr, "Dates.Date(1899,12,31)").body) == 1.0
-            # /invoke: what the add-in sends
-            inv(m, args...) = decode_value(HTTP.post("$url/invoke", hdr, encode_call(m, args...)).body)
+        end
+
+        # /invoke: what the add-in sends
+        inv(m, args...) = decode_value(HTTP.post("$url/invoke", hdr, encode_call(m, args...)).body)
+
+        @testset "invoke" begin
             @test inv("jlEval", "1+1") == 2.0
             @test inv("jlCall", "+", 1.0, 2.0) == 3.0
             @test inv("jlCall", "sqrt.", [4.0, 9.0]) == [2.0, 3.0]
             expose_to_calc(toyf)
             @test inv("jl", "JL.toyf", 3.0) == 9.0
             @test inv("jf" * mangle("JL.toyf"), 3.0, nothing) == 9.0
-            b = HTTP.post("$url/invoke", hdr, encode_call("jl", "JL.nosuch")).body
+            b = quiet_post("$url/invoke", hdr, encode_call("jl", "JL.nosuch")).body
             @test b[1] == UInt8('X') && occursin("`JL.nosuch` isn't exposed", String(b[6:end]))
             err = inv("jlLastError")
             @test startswith(err, "JL(\"JL.nosuch\"; args_from_calc...)") && occursin("isn't exposed", err)
             @test HTTP.post("$url/invoke", hdr, encode_call("jlEval")).body[1] == UInt8('X')
             @test HTTP.post("$url/invoke", hdr, encode_call("whatever")).body[1] == UInt8('X')
-            # handles: memoised by the arguments, passed to other functions, swept
+        end
+
+        # handles: memoised by the arguments, passed to other functions, swept
+        @testset "handles" begin
             expose_to_calc(toymodel; handle=true)
             expose_to_calc(toyapply)
             toycount[] = 0
@@ -485,7 +532,7 @@ CallFromCalc.DataAPI.unwrap(w::ToyWrapped) = w.x
             @test inv(mk, 2.0) == h                                   # "recalculation" asks for h only
             @test String(HTTP.post("$url/sweep-end", hdr, "").body) == string(n0 - 1)
             @test handle_count() == 1
-            b = HTTP.post("$url/invoke", hdr, encode_call("jlCall", "toyapply", h3, 1.0)).body
+            b = quiet_post("$url/invoke", hdr, encode_call("jlCall", "toyapply", h3, 1.0)).body
             @test b[1] == UInt8('X') && occursin("not found", String(b[6:end]))
             @test inv(mk, 3.0) != h3 && toycount[] == 4                # made again
             # /touch (the add-in, during a sweep, for an asynchronous handle function): marks the
@@ -496,7 +543,9 @@ CallFromCalc.DataAPI.unwrap(w::ToyWrapped) = w.x
             @test HTTP.post("$url/touch", hdr, encode_call("jfnosuch", 1.0)).status == 200   # ignored
             HTTP.post("$url/sweep-end", hdr, "")
             @test toycount[] == n5 && inv(mk, 5.0) == h5 && toycount[] == n5   # kept, not remade
-            # asynchronous requests run on the default thread pool, beside other calls
+        end
+
+        @testset "asynchronous requests" begin
             expose_to_calc(toyslow; async=true)
             ah = [hdr; "X-CallFromCalc-Async" => "1"; "X-CallFromCalc-NullDate" => "1904-01-01"]
             t = @async decode_value(HTTP.post("$url/invoke", ah, encode_call("jf" * mangle("JL.toyslow"), 4.0)).body)
@@ -508,15 +557,17 @@ CallFromCalc.DataAPI.unwrap(w::ToyWrapped) = w.x
             d = HTTP.post("$url/invoke", ah, encode_call("jlEval", "Dates.Date(1904,1,2)")).body
             @test decode_value(d) == 1.0                              # null date reaches the other thread
             empty!(REGISTRY)
-            # refused requests
+        end
+
+        @testset "refused requests" begin
             @test HTTP.post("$url/eval", ["X-CallFromCalc-Token" => "wrong"], "1"; status_exception=false).status == 409
             @test HTTP.post("$url/eval", [], "1"; status_exception=false).status == 409
             @test HTTP.get("$url/eval", hdr; status_exception=false).status == 405
             @test HTTP.post("$url/eval", [hdr; "Origin" => "http://evil"], "1"; status_exception=false).status == 403
             @test HTTP.post("$url/nope", hdr, ""; status_exception=false).status == 404
-        finally
-            stop()
         end
-        @test !isfile(joinpath(dir, "Port.txt"))
+    finally
+        stop()
     end
+    @test !isfile(joinpath(dir, "Port.txt"))
 end
