@@ -1,7 +1,7 @@
 using CallFromCalc
 using CallFromCalc: encode_value, decode_value, encode_failure, encode_call, decode_call, zip_bytes, crc32,
                    rdb_bytes, addin_interface, session_token, server_token, _nulldate, mangle, demangle,
-                   sheet_functions, functions_table, REGISTRY
+                   sheet_functions, functions_table, REGISTRY, stop
 using CallFromCalc.SheetBridgeCore
 const Core_ = CallFromCalc.SheetBridgeCore
 using Dates
@@ -304,14 +304,14 @@ end
         @eval Main @calc weekday_(d::Dates.Date) = Dates.dayname(d)
         @test Core_.call_exposed(REGISTRY, "JL.weekday_", Any[46369.0]) == "Sunday"
         fs = sheet_functions()
-        @test [f.display for f in fs] == ["JLEVAL", "JLCALL", "JL", "JLLASTERROR", "JL.TOYF", "JL.WEEKDAY_", "JL.Σ"]
+        @test [f.display for f in fs] == ["JLEVAL", "JLCALL", "JL", "JLERROR", "JL.TOYF", "JL.WEEKDAY_", "JL.Σ"]
         @test fs[5].method == "jfJL_1toyf" && fs[5].params[2] == ("pn", "n", "Optional. The power.")
         rdb = String(rdb_bytes([addin_interface()]))
         @test occursin("jfJL_1toyf", rdb) && occursin("jfJL_1_x3c3z", rdb)
         recs = split(functions_table(), '\x1e')
         @test length(recs) == 7
         @test split(recs[5], '\x1f') == ["jfJL_1toyf", "JL.TOYF", "Toy function.", "", "x", "the value.", "n", "Optional. The power."]
-        @test split(recs[4], '\x1f') == ["jlLastError", "JLLASTERROR", "The last error in Julia, with its stack trace.", ""]
+        @test split(recs[4], '\x1f') == ["jlError", "JLERROR", "The last error in Julia, with its stack trace.", ""]
         expose_to_calc(toyf; name="JL.toyasync", async=true)
         rec = only(filter(r -> startswith(r, "jfJL_1toyasync"), split(functions_table(), '\x1e')))
         @test split(rec, '\x1f')[4] == "a"
@@ -381,6 +381,14 @@ end
 end
 
 @testset verbose=VERBOSE "Add-in and extension                          " begin
+    @testset "exported and public names" begin
+        for f in (:install, :uninstall, :status, :stop)
+            @test !Base.isexported(CallFromCalc, f) && isdefined(CallFromCalc, f)
+            VERSION >= v"1.11" && @test Base.ispublic(CallFromCalc, f)
+        end
+        @test all(f -> Base.isexported(CallFromCalc, f), (:serve, :register_functions, :expose_to_calc))
+    end
+
     @testset "native library" begin
         out = joinpath(pkgdir(CallFromCalc), "native", "out")
         for (plat, arch) in ("windows_x86_64" => "x86_64", "linux_x86_64" => "x86_64",
@@ -414,6 +422,10 @@ end
         cmd = CallFromCalc.launch_command(; startup=@__FILE__)
         @test isfile(cmd[1]) && cmd[end-1] == "-e" && occursin("serve_launched(", cmd[end]) && occursin("runtests.jl", cmd[end])
         @test any(startswith("--project="), cmd)
+        @test !occursin("adhoc", cmd[end])                      # on unless turned off
+        off = CallFromCalc.launch_command(; startup=@__FILE__, adhoc=false)[end]
+        @test endswith(off, "; adhoc=false)") && Meta.parseall(off).head === :toplevel
+        @test endswith(CallFromCalc.launch_command(; adhoc=false)[end], "serve_launched(nothing; adhoc=false)")
         @test CallFromCalc._process_alive(getpid())
         @test CallFromCalc._profile_args("/p") == [Sys.iswindows() ? "-env:UserInstallation=file:///" * replace(abspath("/p"), '\\' => '/') :
                                                   "-env:UserInstallation=file:///p"]
@@ -489,7 +501,7 @@ end
             @test inv("jf" * mangle("JL.toyf"), 3.0, nothing) == 9.0
             b = quiet_post("$url/invoke", hdr, encode_call("jl", "JL.nosuch")).body
             @test b[1] == UInt8('X') && occursin("`JL.nosuch` isn't exposed", String(b[6:end]))
-            err = inv("jlLastError")
+            err = inv("jlError")
             @test startswith(err, "JL(\"JL.nosuch\"; args_from_calc...)") && occursin("isn't exposed", err)
             @test HTTP.post("$url/invoke", hdr, encode_call("jlEval")).body[1] == UInt8('X')
             @test HTTP.post("$url/invoke", hdr, encode_call("whatever")).body[1] == UInt8('X')
@@ -557,6 +569,33 @@ end
             d = HTTP.post("$url/invoke", ah, encode_call("jlEval", "Dates.Date(1904,1,2)")).body
             @test decode_value(d) == 1.0                              # null date reaches the other thread
             empty!(REGISTRY)
+        end
+
+        @testset "ad hoc calls turned off" begin
+            serve(port=28800, adhoc=false)                             # new port and tokens
+            url2 = "http://127.0.0.1:$(CallFromCalc._port[])"
+            hdr2 = ["X-CallFromCalc-Token" => session_token[]]
+            post2(path, body) = HTTP.post("$url2$path", hdr2, body).body
+            refused(b, what) = b[1] == UInt8('X') && occursin("$what is turned off", String(b[6:end]))
+            expose_to_calc(toyf)
+            toycount[] = 0
+            @test refused(post2("/invoke", encode_call("jlEval", "toycount[] += 1")), "JLEVAL")
+            @test refused(post2("/invoke", encode_call("jlCall", "x -> toycount[] += 1", 1.0)), "JLCALL")
+            @test refused(post2("/eval", "toycount[] += 1"), "/eval")
+            @test refused(post2("/call", encode_call("x -> toycount[] += 1", 1.0)), "/call")
+            @test toycount[] == 0                                      # nothing ran
+            # exposed functions still work, by either route, and so does JLERROR
+            @test decode_value(post2("/invoke", encode_call("jl", "JL.toyf", 3.0))) == 9.0
+            @test decode_value(post2("/invoke", encode_call("jf" * mangle("JL.toyf"), 3.0))) == 9.0
+            @test decode_value(post2("/invoke", encode_call("jlError"))) isa String
+            # JL calls only exposed functions: it doesn't evaluate the name
+            b = quiet_post("$url2/invoke", hdr2, encode_call("jl", "sum", 1.0)).body
+            @test b[1] == UInt8('X') && occursin("isn't exposed", String(b[6:end]))
+            empty!(REGISTRY)
+            serve(port=28800)                                          # on again by default
+            url = "http://127.0.0.1:$(CallFromCalc._port[])"
+            hdr = ["X-CallFromCalc-Token" => session_token[]]
+            @test inv("jlEval", "1+1") == 2.0
         end
 
         @testset "refused requests" begin

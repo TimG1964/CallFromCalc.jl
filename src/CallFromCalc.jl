@@ -23,9 +23,13 @@ import DataAPI, Tables
 using PrecompileTools: @setup_workload, @compile_workload
 import Logging
 
-export serve, stop, CalcError, ERR_NA, ERR_NUM, ERR_VALUE, ERR_DIV0,
-       @calc, expose_to_calc, register_functions, install, uninstall, status,
+export serve, CalcError, ERR_NA, ERR_NUM, ERR_VALUE, ERR_DIV0,
+       @calc, expose_to_calc, register_functions,
        handle_count, handle_list, sweep_handles, handle_sweep_threshold
+
+# Part of the API, but not exported, as other packages may use such general names: call them as
+# CallFromCalc.install() and so on. (`public` needs Julia 1.11, and 1.10 can't parse it.)
+VERSION >= v"1.11" && eval(Meta.parse("public install, uninstall, status, stop"))
 
 # Host-independent parts, kept apart so that they can become a package shared with
 # CallFromExcel.jl: see core/SheetBridgeCore.jl.

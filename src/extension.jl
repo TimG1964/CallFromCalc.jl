@@ -38,7 +38,7 @@ function builtin_functions()
      SheetFunction("jl", "JL", "Calls a function exposed to Calc with @calc or expose_to_calc, by its name, e.g. JL(\"JL.f\"; A1).",
                    [("name", "name", "The exposed function's Calc name, e.g. \"JL.f\"."),
                     ("arguments", "argument", "Numbers, text or ranges.")], ["string", "[]any"]),
-     SheetFunction("jlLastError", "JLLASTERROR", "The last error in Julia, with its stack trace.", NTuple{3,String}[], String[])]
+     SheetFunction("jlError", "JLERROR", "The last error in Julia, with its stack trace.", NTuple{3,String}[], String[])]
 end
 
 "The generated function of an exposed Julia function: every parameter `any`, so trailing ones may be left out."
@@ -278,15 +278,16 @@ function addin_config(; comms_dir::AbstractString=comms_folder(), launch::Abstra
 end
 
 """
-    launch_command(; startup=nothing, project=Base.active_project())
+    launch_command(; startup=nothing, project=Base.active_project(), adhoc=true)
 
 How the add-in starts Julia: this Julia, in `project`'s environment, running
 `CallFromCalc.serve_launched(startup)`, which includes the file `startup` (your `@calc`
-definitions), serves, and exits when LibreOffice does.
+definitions), serves, and exits when LibreOffice does. `adhoc=false` turns off JLEVAL and JLCALL.
 """
-function launch_command(; startup=nothing, project=Base.active_project())
+function launch_command(; startup=nothing, project=Base.active_project(), adhoc::Bool=true)
     julia = joinpath(Sys.BINDIR, Base.julia_exename())
-    code = "using CallFromCalc; CallFromCalc.serve_launched(" * (startup === nothing ? "nothing" : repr(abspath(startup))) * ")"
+    code = "using CallFromCalc; CallFromCalc.serve_launched(" * (startup === nothing ? "nothing" : repr(abspath(startup))) *
+           (adhoc ? "" : "; adhoc=false") * ")"
     args = [julia, "--startup-file=no", "-e", code]
     project === nothing || insert!(args, 2, "--project=" * dirname(project))
     args
@@ -304,7 +305,7 @@ function _file_url(path)
 end
 
 """
-    install(; startup=nothing, launch=true, profile=nothing, libreoffice=find_libreoffice(), quiet=false)
+    CallFromCalc.install(; startup=nothing, launch=true, adhoc=true, profile=nothing, libreoffice=find_libreoffice(), quiet=false)
 
 Install the CallFromCalc extension into LibreOffice (with `unopkg add --force`), with the
 functions exposed so far in this session as named worksheet functions. Close LibreOffice first;
@@ -316,9 +317,15 @@ exiting when LibreOffice does. Calc waits for it (up to CALLFROMCALC_LAUNCH_TIME
 default 120 s) the first time. With `launch=false`, run `serve()` yourself. A Flatpak
 LibreOffice cannot start programs outside its sandbox, so it never launches Julia.
 
+`adhoc=false` turns off `JLEVAL` and `JLCALL`, which can run any Julia code, in the Julia that
+the add-in starts, so that Calc can call only the functions exposed with `@calc` or
+`expose_to_calc`. It has no effect on a Julia you start yourself: use `serve(adhoc=false)`
+there. Each `install` or `register_functions` replaces the previous settings, so give it each
+time.
+
 `profile` selects a LibreOffice user profile folder other than the default (used by tests).
 """
-function install(; startup=nothing, launch::Bool=true, profile=nothing,
+function install(; startup=nothing, launch::Bool=true, adhoc::Bool=true, profile=nothing,
                  libreoffice::LibreOffice=find_libreoffice(), library=nothing,
                  registry=REGISTRY, quiet::Bool=false)
     lo = libreoffice
@@ -327,8 +334,9 @@ function install(; startup=nothing, launch::Bool=true, profile=nothing,
         quiet || @info "A Flatpak LibreOffice can't start Julia: run `serve()` yourself before using CallFromCalc functions."
         launch = false
     end
+    adhoc || launch || @warn "`adhoc=false` applies only to a Julia that Calc starts. As you will start Julia yourself, use `serve(adhoc=false)` to turn off JLEVAL and JLCALL."
     libreoffice_running() && @warn "LibreOffice seems to be running: close it, or the change will only apply once it has restarted (and unopkg may fail)."
-    config = addin_config(; launch=launch ? launch_command(; startup) : String[])
+    config = addin_config(; launch=launch ? launch_command(; startup, adhoc) : String[])
     # A Flatpak LibreOffice sees the home folder but not /tmp, so build there.
     dir = lo.kind === :flatpak ? mkpath(joinpath(homedir(), ".cache", "CallFromCalc")) : mktempdir()
     oxt = joinpath(dir, "CallFromCalc.oxt")
@@ -355,7 +363,7 @@ give it as `startup` so that Julia started by the add-in includes it.
 register_functions(; kwargs...) = install(; kwargs...)
 
 """
-    uninstall(; profile=nothing, libreoffice=find_libreoffice())
+    CallFromCalc.uninstall(; profile=nothing, libreoffice=find_libreoffice())
 
 Remove the CallFromCalc extension from LibreOffice. Close LibreOffice first.
 """
@@ -442,7 +450,7 @@ function _create_profile(lo::LibreOffice, profile; quiet::Bool=false, timeout::R
     timer = Timer(_ -> process_running(p) && kill(p, Base.SIGKILL), timeout)
     try wait(p) finally close(timer) end
     isdir(joinpath(_user_profile(lo, profile), "config")) ||
-        @warn "LibreOffice did not create its user profile; if CallFromCalc functions show #NAME?, start LibreOffice once and run install() again."
+        @warn "LibreOffice did not create its user profile; if CallFromCalc functions show #NAME?, start LibreOffice once and run CallFromCalc.install() again."
     true
 end
 
@@ -455,7 +463,7 @@ function _user_profile(lo::LibreOffice, profile)
 end
 
 """
-    status(; profile=nothing)
+    CallFromCalc.status(; profile=nothing)
 
 Report, and return as a NamedTuple: which LibreOffice was found and for which platform; whether
 a native library for that platform is available; which version of the extension is installed;

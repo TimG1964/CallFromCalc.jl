@@ -11,7 +11,7 @@ Installation does not require admin rights on the PC.
    CallFromCalc.install()
 
    ```
-   `Pkg.add` installs the Julia package (from GitHub, as it isn't registered yet), and `install()` installs the LibreOffice extension.
+   `Pkg.add` installs the Julia package (from GitHub, as it isn't registered yet), and `CallFromCalc.install()` installs the LibreOffice extension.
  * Launch LibreOffice Calc, and type `=JLEVAL("1+1")` into a cell. The first call starts Julia, which can take several seconds, and Calc waits for it. Later calls are fast.
  * After updating CallFromCalc, close LibreOffice and run `using CallFromCalc; CallFromCalc.install()` again: the extension and the Julia package should be the same version. `CallFromCalc.status()` shows both, and which LibreOffice was found.
  * To uninstall the extension, close LibreOffice and run `using CallFromCalc; CallFromCalc.uninstall()`. The Julia package is separate: remove it with `using Pkg; Pkg.rm("CallFromCalc")`.
@@ -25,7 +25,9 @@ CallFromCalc.install(startup="C:/MyCode/myfunctions.jl")
 
 The file can load packages and define functions, including [your own worksheet functions](own_functions.md). Give `startup` each time you run `install` or `register_functions`, as each call replaces the previous settings.
 
-To start Julia yourself instead, use `install(launch=false)`, and see [Attaching to a running Julia session](attaching.md).
+To start Julia yourself instead, use `CallFromCalc.install(launch=false)`, and see [Attaching to a running Julia session](attaching.md).
+
+To let Calc call only your own worksheet functions, not any Julia code, add `adhoc=false`: see [Turning off ad hoc calls](@ref adhoc).
 
 ## Linux with Flatpak
 A Flatpak LibreOffice can't start programs outside its sandbox, so `install` sets it up not to start Julia. Run `serve()` in a Julia session before using CallFromCalc's functions - see [Attaching to a running Julia session](attaching.md).

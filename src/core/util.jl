@@ -22,7 +22,7 @@ end
 """
     full_error(e, backtrace)::String
 
-The error message and stack trace as the REPL shows them, for `=JLLASTERROR()`.
+The error message and stack trace as the REPL shows them, for `=JLERROR()`.
 """
 full_error(e, backtrace) = sprint((io, x) -> showerror(io, x, backtrace), e; context=:limit => true)
 

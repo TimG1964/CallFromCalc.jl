@@ -16,7 +16,7 @@
 # needs LibreOffice and installs into the profile it is given.
 
 using CallFromCalc, Test
-using CallFromCalc: find_libreoffice
+using CallFromCalc: find_libreoffice, install, uninstall
 
 profile = abspath(ARGS[1])
 work = mktempdir()

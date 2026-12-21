@@ -7,9 +7,11 @@ These functions can be used in worksheet formulas. A call that fails returns a s
 |[JLCALL](@ref jlcall)|Call a named Julia function, passing in data from the worksheet.|
 |[JLEVAL](@ref jleval)|Evaluate a Julia expression and return the result to the worksheet.|
 |[JL](@ref jl)|Call one of [your own worksheet functions](own_functions.md), whether or not it has been registered.|
-|[JLLASTERROR](@ref jllasterror)|Returns the last error in Julia in full, with its stack trace.|
+|[JLERROR](@ref jlerror)|Returns the last error in Julia in full, with its stack trace.|
 
 Your own functions can be worksheet functions too, such as `=JL.BIRTHDAY(23)` - see [Your own worksheet functions](own_functions.md).
+
+`JLEVAL` and `JLCALL` can run any Julia code. To allow only your own functions, see [Turning off ad hoc calls](@ref adhoc).
 
 **Separators.** The formulas in this documentation separate arguments with `;`, which you can type whatever your settings. Calc may then show `,` instead, as it does by default in English: see Tools > Options > LibreOffice Calc > Formula.
 
@@ -63,10 +65,10 @@ JL(name; [argument1]; [argument2]; ...)
 
 **Example.** After `=JLEVAL("@calc binom(n::Int, k::Int) = binomial(n, k)")`, `=JL("JL.binom"; 5; 2)` returns 10. Unlike `JLCALL`, `JL` converts 5 and 2 to the integers the function declares, and follows the function's options, such as `broadcast`.
 
-## [`JLLASTERROR`](@id jllasterror)
-Returns the last error in Julia in full, with its stack trace. A cell that failed shows only a short message. Calc recalculates `JLLASTERROR` only when asked, with Ctrl+Shift+F9, or when the cell is entered again.
+## [`JLERROR`](@id jlerror)
+Returns the last error in Julia in full, with its stack trace. A cell that failed shows only a short message. Calc recalculates `JLERROR` only when asked, with Ctrl+Shift+F9, or when the cell is entered again.
 ```
-JLLASTERROR()
+JLERROR()
 ```
 
 ## [Other tasks](@id other-tasks)

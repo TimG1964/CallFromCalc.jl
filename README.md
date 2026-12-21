@@ -66,7 +66,7 @@ CallFromCalc.install(startup="C:/path/to/myfunctions.jl")
 
 `install` finds LibreOffice, builds the extension for LibreOffice's own platform, and installs it with LibreOffice's `unopkg`.
 
-`startup` is a file with your `@calc` definitions. When a worksheet function finds no Julia running, the add-in starts Julia in the active project. That Julia includes this file, serves Calc, and exits when LibreOffice does; Calc waits for it the first time. To start Julia yourself instead, use `install(launch=false)` and run `serve()` in your Julia session. A Flatpak LibreOffice can't start programs outside its sandbox, so with it you always run `serve()` yourself.
+`startup` is a file with your `@calc` definitions. When a worksheet function finds no Julia running, the add-in starts Julia in the active project. That Julia includes this file, serves Calc, and exits when LibreOffice does; Calc waits for it the first time. To start Julia yourself instead, use `CallFromCalc.install(launch=false)` and run `serve()` in your Julia session. A Flatpak LibreOffice can't start programs outside its sandbox, so with it you always run `serve()` yourself.
 
 `CallFromCalc.status()` reports what was found and what is installed. `CallFromCalc.uninstall()` removes the extension.
 
@@ -78,7 +78,7 @@ CallFromCalc.install(startup="C:/path/to/myfunctions.jl")
 | `=JLCALL("sum"; A1:B10)` | Calls a Julia function by name, or an expression such as `"x -> 2x"`. A trailing `.` (`"sqrt."`) broadcasts. |
 | `=JL("JL.birthday"; 23)` | Calls a function exposed with `@calc` or `expose_to_calc`, without registering it. |
 | `=JL.BIRTHDAY(23)` | The same, under its own name, after `register_functions()`. |
-| `=JLLASTERROR()` | The last error, with its stack trace. |
+| `=JLERROR()` | The last error, with its stack trace. |
 
 - **Registering names.** `register_functions(startup=…)` adds each exposed function to Calc under its own name. Close LibreOffice first and restart it afterwards. You need to register again only when names or arguments change. A changed function body just needs `include`, or Revise.
 - **Arguments** are converted to the types your method declares, where that is exact:
@@ -103,7 +103,8 @@ A document that calls `JLEVAL` or `JLCALL` can run any Julia code when it recalc
 
 - **Protected:** Julia listens only on 127.0.0.1 and answers only requests that carry the session token from its port file. That file is readable only by you on Linux and macOS, and it lives in your own temp folder on Windows. Requests from web pages are refused (the `Origin` and `Host` headers are checked). The add-in checks that it is talking to the Julia that wrote the port file.
 - **Not protected:** what a document's formulas ask Julia to do. Calc doesn't recalculate on load by default, but any edit or F9 does.
-- **To limit exposure:** with `install(launch=false)`, Julia runs only when you start it. Prefer `@calc` functions over `JLEVAL` in documents you share.
+- **To allow only your own functions:** `CallFromCalc.install(adhoc=false)` turns off `JLEVAL` and `JLCALL` in the Julia that Calc starts, and `serve(adhoc=false)` does so in one you start yourself. No worksheet formula can turn them back on. A document can still call any function you have exposed, with any arguments, so take care what you expose.
+- **To limit exposure:** with `CallFromCalc.install(launch=false)`, Julia runs only when you start it. Prefer `@calc` functions over `JLEVAL` in documents you share.
 
 ## Settings
 

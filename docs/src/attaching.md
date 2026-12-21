@@ -14,7 +14,7 @@ serve(show_results=true)
 If you always want to start Julia yourself, install with `CallFromCalc.install(launch=false)`, and Calc will never start one. Formulas then show `#JULIA: not connected` until you run `serve()`. A Flatpak LibreOffice always works this way.
 
 Other functions for managing a session started this way:
-* [`CallFromCalc.stop()`](@ref stop) stops the session serving Calc, without closing Julia itself.
-* [`CallFromCalc.status()`](@ref status) reports which LibreOffice was found, which version of the extension is installed, whether it registers the functions exposed in this session, and whether this session is serving.
+* [`CallFromCalc.stop()`](@ref CallFromCalc.stop) stops the session serving Calc, without closing Julia itself.
+* [`CallFromCalc.status()`](@ref CallFromCalc.status) reports which LibreOffice was found, which version of the extension is installed, whether it registers the functions exposed in this session, and whether this session is serving.
 
 When LibreOffice closes, a session attached with `serve` stays open and goes on serving, so it is ready when you open LibreOffice again. (A Julia that Calc started exits instead.)

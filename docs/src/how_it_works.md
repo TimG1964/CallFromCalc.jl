@@ -18,7 +18,18 @@ A document that calls `JLEVAL` or `JLCALL` can run any Julia code when it recalc
 
  * **Protected:** Julia listens only on 127.0.0.1 and answers only requests that carry the session token from its port file. That file is readable only by you on Linux and macOS, and it lives in your own temp folder on Windows. Requests from web pages are refused. The add-in checks that it is talking to the Julia that wrote the port file.
  * **Not protected:** what a document's formulas ask Julia to do. By default, Calc doesn't recalculate most formulas when it opens a document, but editing or recalculating it runs them.
- * **To limit exposure:** with `install(launch=false)`, Julia runs only when you start it. Prefer `@calc` functions over `JLEVAL` in documents you share.
+ * **To allow only your own functions:** turn off `JLEVAL` and `JLCALL` - see [Turning off ad hoc calls](@ref adhoc).
+ * **To limit exposure:** with `CallFromCalc.install(launch=false)`, Julia runs only when you start it. Prefer `@calc` functions over `JLEVAL` in documents you share.
+
+### [Turning off ad hoc calls](@id adhoc)
+`JLEVAL` and `JLCALL` are on by default. If your documents need only [your own worksheet functions](own_functions.md), you can turn both off:
+
+ * For the Julia that Calc starts, install with `CallFromCalc.install(startup="C:/MyCode/myfunctions.jl", adhoc=false)`, and restart LibreOffice. Give `adhoc=false` each time you run `install` or `register_functions`, as each call replaces the previous settings.
+ * For a Julia session you start yourself, use `serve(adhoc=false)`. The setting made by `install` doesn't apply to it, and calling `serve()` again without `adhoc=false` turns them back on.
+
+Formulas that use them then show `#JULIA: JLEVAL is turned off...`, while `JL`, `JLERROR` and your own functions, such as `=JL.BIRTHDAY(23)`, work as before. No built-in worksheet function can change the setting.
+
+This doesn't make it safe to open any document: a formula can still call every function you have exposed, with any arguments. Don't expose a function that runs code or commands it is given, or that deletes or overwrites files it is told to.
 
 ## Viewing the code
 The add-in's source is in the [`native`](https://github.com/TimG1964/CallFromCalc.jl/tree/main/native) folder of the repository. Julia source code is always visible on your PC, and the [@functionloc](https://docs.julialang.org/en/v1/stdlib/InteractiveUtils/#InteractiveUtils.@functionloc) macro is an easy way to locate the code of any function you're interested in.

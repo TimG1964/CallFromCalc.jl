@@ -69,7 +69,7 @@ _want_sweep() = _sweep_requested[] || sweep_wanted(HANDLES)
 
 # The add-in's own functions (methods of the interface with these names), which exposed names
 # must not shadow.
-const BUILTIN_FUNCTIONS = ("JLEVAL", "JLCALL", "JL", "JLLASTERROR")
+const BUILTIN_FUNCTIONS = ("JLEVAL", "JLCALL", "JL", "JLERROR")
 
 SheetBridgeCore.default_sheet_name(::CalcHost, julia_name::AbstractString) = "JL." * julia_name
 SheetBridgeCore.description_limit(::CalcHost) = 2000

@@ -12,7 +12,7 @@ function odf_formula(f, named=String[])
     for i in 1:2:length(parts)
         s = replace(parts[i], r"\b([A-Z]{1,3}[0-9]+):([A-Z]{1,3}[0-9]+)\b" => s"[.\1:.\2]")
         s = replace(s, r"(?<![.\w\[:])([A-Z]{1,3}[0-9]+)(?![\w(\]:.])" => s"[.\1]")
-        s = replace(s, r"\b(JLEVAL|JLCALL|JLLASTERROR|JL)\(" => m -> ADDIN * m)
+        s = replace(s, r"\b(JLEVAL|JLCALL|JLERROR|JL)\(" => m -> ADDIN * m)
         s = replace(s, r"\bJL\.([\p{L}\p{N}_]+)\(" => m -> ADDIN * uppercase("JF" * mangle(chop(m))) * "(")
         for n in named
             s = replace(s, Regex("\\b$n\\(") => ADDIN * uppercase("JF" * mangle(n)) * "(")

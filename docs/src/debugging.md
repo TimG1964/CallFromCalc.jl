@@ -1,6 +1,6 @@
 # Debugging
 
-A cell whose call failed shows a short message, such as `#JULIA: MethodError: no method matching ...`. `=JLLASTERROR()` returns the last error in full, with its stack trace.
+A cell whose call failed shows a short message, such as `#JULIA: MethodError: no method matching ...`. `=JLERROR()` returns the last error in full, with its stack trace.
 
 Every call leaves a trace behind in Julia, so a problem can be debugged at the REPL without needing to repeat the call from Calc. For that, use a Julia session with a REPL - see [Attaching to a running Julia session](attaching.md).
 

@@ -18,6 +18,7 @@ const _port = Ref(0)
 const session_token = Ref("")
 const server_token = Ref("")
 const _show_results = Ref(false)
+const _adhoc = Ref(true)          # may JLEVAL and JLCALL (and /eval and /call) run code? See serve.
 const _atexit_registered = Ref(false)
 const commsfolder = Ref("")
 
@@ -26,7 +27,7 @@ const commsfolder = Ref("")
 
 The folder holding the port file: `ENV["CALLFROMCALC_COMMS_DIR"]` if set, else
 `@CallFromCalc` in the temp folder on Windows and macOS, and `~/.cache/CallFromCalc` on Linux
-(which a Flatpak LibreOffice can see, unlike /tmp). `install()` writes it into the add-in's
+(which a Flatpak LibreOffice can see, unlike /tmp). `CallFromCalc.install()` writes it into the add-in's
 settings; without them, the add-in uses the same rule.
 """
 function comms_folder()
@@ -73,7 +74,7 @@ end
 
 Run `compute()`, recording `question` (as the REPL could repeat it) and the answer in
 `last_question` and `last_answer`, and return the encoded reply. An error is printed in full
-in the REPL, kept for `=JLLASTERROR()`, and returned as a one-line failure.
+in the REPL, kept for `=JLERROR()`, and returned as a one-line failure.
 """
 function _answer(question::AbstractString, compute)
     global last_question = String(question)
@@ -91,6 +92,10 @@ function _answer(question::AbstractString, compute)
     Base.invokelatest(encode_result, last_answer)
 end
 
+# The reply when `serve(adhoc=false)` has turned ad hoc calls off, or nothing if they are on.
+_adhoc_refusal(what) = _adhoc[] ? nothing :
+    encode_failure("$what is turned off in this Julia session (adhoc=false). Only functions exposed with @calc or expose_to_calc can be called.")
+
 _eval(expression::AbstractString) = Main.eval(Meta.parseall(expression))
 
 # JLCALL: the function named (or the expression given) by fn_name; a trailing "." broadcasts,
@@ -102,10 +107,13 @@ function _call(fn_name::AbstractString, args)
 end
 
 "`/eval`: evaluate `expression` in `Main`."
-srv_eval_inner(expression::String)::Vector{UInt8} = _answer(expression, () -> _eval(expression))
+srv_eval_inner(expression::String)::Vector{UInt8} =
+    @something _adhoc_refusal("/eval") _answer(expression, () -> _eval(expression))
 
 "`/call`: call a function by name (`S name`, `u32 n`, n values)."
 function srv_call_inner(body::AbstractVector{UInt8})::Vector{UInt8}
+    refusal = _adhoc_refusal("/call")
+    refusal === nothing || return refusal
     fn, args = try
         decode_call(body)
     catch e
@@ -165,6 +173,10 @@ function srv_invoke_inner(body::AbstractVector{UInt8})::Vector{UInt8}
     catch e
         return encode_failure(friendly_error(e))
     end
+    if method in ("jlEval", "jlCall")
+        refusal = _adhoc_refusal(uppercase(method))
+        refusal === nothing || return refusal
+    end
     global args_from_calc = args[2:end]
     if method == "jlEval"
         expr = _string_arg(args, "JLEVAL", "an expression")
@@ -179,7 +191,7 @@ function srv_invoke_inner(body::AbstractVector{UInt8})::Vector{UInt8}
         name = _string_arg(args, "JL", "the name of an exposed function")
         name isa String || return name
         return _answer("JL(\"$name\"; args_from_calc...)", () -> _call_named(name, args_from_calc, body))
-    elseif method == "jlLastError"
+    elseif method == "jlError"
         return encode_value(_last_error[])
     end
     name = sheet_name_of(method)
@@ -285,15 +297,21 @@ function warm_up(port::Integer)
 end
 
 """
-    serve(; port=2800, show_results=false)
+    serve(; port=2800, show_results=false, adhoc=true)
 
 Start the server that the CallFromCalc Calc add-in calls, on the first free port from `port`,
 and write the port file. Calling it again restarts the server with new tokens.
 `show_results=true` echoes each expression and its result in the REPL.
+
+`adhoc=false` turns off `JLEVAL` and `JLCALL`, which can run any Julia code, so that Calc can
+call only the functions exposed with `@calc` or `expose_to_calc`. Each call of `serve` sets this
+afresh: `serve()` turns them on again. For a Julia that Calc starts, use
+`CallFromCalc.install(adhoc=false)` (see [`install`](@ref)).
 """
-function serve(; port::Integer=2800, show_results::Bool=false)
+function serve(; port::Integer=2800, show_results::Bool=false, adhoc::Bool=true)
     stop()
     _show_results[] = show_results
+    _adhoc[] = adhoc
     session_token[] = bytes2hex(rand(RandomDevice(), UInt8, 16))
     server_token[] = bytes2hex(rand(RandomDevice(), UInt8, 16))
     p = port
@@ -319,19 +337,19 @@ function serve(; port::Integer=2800, show_results::Bool=false)
         _atexit_registered[] = true
         atexit(() -> _remove_portfile())
     end
-    @info "CallFromCalc server listening on 127.0.0.1:$p" portfile()
+    @info "CallFromCalc server listening on 127.0.0.1:$p$(adhoc ? "" : ", with JLEVAL and JLCALL turned off")" portfile()
     nothing
 end
 
 """
-    serve_launched(startup=nothing)
+    serve_launched(startup=nothing; adhoc=true)
 
-What Julia started by the add-in runs (see `install`): include `startup` into `Main`, serve,
-and exit when LibreOffice (ENV["CALLFROMCALC_HOST_PID"]) exits. An error in `startup` is
-reported (in julia.log in the comms folder) and serving goes ahead, so that cells show what
-is missing.
+What Julia started by the add-in runs (see `install`): include `startup` into `Main`, serve
+(with `adhoc`, as [`serve`](@ref)), and exit when LibreOffice (ENV["CALLFROMCALC_HOST_PID"])
+exits. An error in `startup` is reported (in julia.log in the comms folder) and serving goes
+ahead, so that cells show what is missing.
 """
-function serve_launched(startup=nothing)
+function serve_launched(startup=nothing; adhoc::Bool=true)
     if startup !== nothing
         try
             Base.include(Main, startup)
@@ -339,7 +357,7 @@ function serve_launched(startup=nothing)
             @error "CallFromCalc: error in the startup file $startup" exception = (e, catch_backtrace())
         end
     end
-    serve()
+    serve(; adhoc)
     pid = tryparse(Int, get(ENV, "CALLFROMCALC_HOST_PID", ""))
     # Say when Julia starts serving and when it exits, whatever the reason (a signal such as
     # SIGTERM also runs atexit hooks), so julia.log shows how a launched Julia ended.
@@ -399,7 +417,7 @@ function _remove_portfile()
 end
 
 """
-    stop()
+    CallFromCalc.stop()
 
 Stop the server, if running, and delete the port file.
 """

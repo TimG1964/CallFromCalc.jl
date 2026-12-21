@@ -7,7 +7,7 @@ const WORK = get(ENV, "CALLFROMCALC_GIF_DIR", joinpath(tempdir(), "CallFromCalc-
 ENV["CALLFROMCALC_COMMS_DIR"] = joinpath(WORK, "comms")     # apart from the user's own
 
 using CallFromCalc, FFMPEG_jll
-using CallFromCalc: find_libreoffice
+using CallFromCalc: find_libreoffice, install
 for f in ("sheets.jl", "win32.jl", "demos.jl", "functions.jl")
     include(joinpath(@__DIR__, f))
 end

@@ -5,6 +5,21 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.0.4] - 2026-12-21
+
+The fourth pre-release. Not yet registered: install with
+`Pkg.add(url="https://github.com/TimG1964/CallFromCalc.jl", rev="v0.0.4")`.
+After updating, close LibreOffice and run `CallFromCalc.install()` again, with the same options as before, so that the extension and the package are the same version.
+
+### Added
+
+- `CallFromCalc.install(adhoc=false)` and `serve(adhoc=false)` turn off `JLEVAL` and `JLCALL`, which can run any Julia code, so that Calc can call only functions exposed with `@calc` or `expose_to_calc`. `install` sets it for the Julia that Calc starts, `serve` for one you start yourself. They stay on by default. The compiled add-in is unchanged.
+
+### Changed
+
+- **`JLLASTERROR` is renamed `JLERROR`**, which is easier to read. Spreadsheets saved with the old name need that formula entered again.
+- `install`, `uninstall`, `status` and `stop` are no longer exported, as other packages may use such general names. Call them as `CallFromCalc.install()` and so on. `serve`, `register_functions` and the other exports are unchanged.
+
 ## [0.0.3] - 2026-12-17
 
 The third pre-release. Not yet registered: install with
@@ -113,7 +128,8 @@ Until 1.0, names stored in documents may change, so a document saved now might n
 - With Flatpak LibreOffice, Julia must be started by hand (`serve()`). Snap is not supported.
 - Any document that uses `JLEVAL` or `JLCALL` can run arbitrary Julia code; see the README's Security section.
 
-[Unreleased]: https://github.com/TimG1964/CallFromCalc.jl/compare/v0.0.3...HEAD
+[Unreleased]: https://github.com/TimG1964/CallFromCalc.jl/compare/v0.0.4...HEAD
+[0.0.4]: https://github.com/TimG1964/CallFromCalc.jl/compare/v0.0.3...v0.0.4
 [0.0.3]: https://github.com/TimG1964/CallFromCalc.jl/compare/v0.0.2...v0.0.3
 [0.0.2]: https://github.com/TimG1964/CallFromCalc.jl/compare/v0.0.1...v0.0.2
 [0.0.1]: https://github.com/TimG1964/CallFromCalc.jl/releases/tag/v0.0.1

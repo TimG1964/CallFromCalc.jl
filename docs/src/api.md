@@ -6,6 +6,8 @@ CurrentModule = CallFromCalc
 
 The Julia functions of the CallFromCalc package that you might call yourself. The worksheet functions are documented in [Worksheet functions](functions.md).
 
+`using CallFromCalc` makes most of these available by name. `install`, `uninstall`, `status` and `stop` are not exported, as other packages may use such general names, so call them with the package's name in front, as in `CallFromCalc.install()`.
+
 ## Installation
 
 ```@docs

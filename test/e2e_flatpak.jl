@@ -8,7 +8,7 @@
 # under the home folder, which the Flatpak can see (unlike /tmp). Not part of Pkg.test.
 
 using CallFromCalc, Test
-using CallFromCalc: find_libreoffice, portfile
+using CallFromCalc: find_libreoffice, install, uninstall, status, stop, portfile
 include(joinpath(@__DIR__, "e2e_common.jl"))
 
 try
