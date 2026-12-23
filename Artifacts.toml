@@ -1,33 +1,33 @@
 [[CallFromCalc_addin]]
 arch = "x86_64"
-git-tree-sha1 = "d05b534a6b6cd85a386b62a2d2ab003f3b5d21d1"
+git-tree-sha1 = "6778a573c6846d2d79edef71721ead8a85a6e074"
 os = "windows"
 
     [[CallFromCalc_addin.download]]
-    sha256 = "bd244133c83a89828239606073eb51c8d4944efc44a27bfbee276eb3f5055658"
-    url = "https://github.com/TimG1964/CallFromCalc.jl/releases/download/addin-v0.0.3/CallFromCalc-addin.v0.0.3.x86_64-w64-mingw32.tar.gz"
+    sha256 = "245c1f34989880db6f09cb5abf6e272a1bc2ce46bbfdc4a13272493263c0b009"
+    url = "https://github.com/TimG1964/CallFromCalc.jl/releases/download/addin-v0.0.5/CallFromCalc-addin.v0.0.5.x86_64-w64-mingw32.tar.gz"
 [[CallFromCalc_addin]]
 arch = "x86_64"
-git-tree-sha1 = "52fd829023a55cb2dba034bfcb8984606c524760"
+git-tree-sha1 = "e0d7e78c213dd3883f58175b58c1f66825d0780d"
 libc = "glibc"
 os = "linux"
 
     [[CallFromCalc_addin.download]]
-    sha256 = "bd9f292aa36dade47dd0e27ab9889cb9255f33776acde554c3a8187acde5963a"
-    url = "https://github.com/TimG1964/CallFromCalc.jl/releases/download/addin-v0.0.3/CallFromCalc-addin.v0.0.3.x86_64-linux-gnu.tar.gz"
+    sha256 = "04ff036601691f88283765237ba6be403bc44cfddf8311e288f78b23de2bdfd2"
+    url = "https://github.com/TimG1964/CallFromCalc.jl/releases/download/addin-v0.0.5/CallFromCalc-addin.v0.0.5.x86_64-linux-gnu.tar.gz"
 [[CallFromCalc_addin]]
 arch = "x86_64"
-git-tree-sha1 = "fc91a4df5781b7d55ab907a48be9d0df8a341728"
+git-tree-sha1 = "0b5c9a652ab972f4441d3c696daad96a4e74f5e9"
 os = "macos"
 
     [[CallFromCalc_addin.download]]
-    sha256 = "460761a331a793c2d0b94f09813d3c0ce12941b05b99a52133c59d1bf2784556"
-    url = "https://github.com/TimG1964/CallFromCalc.jl/releases/download/addin-v0.0.3/CallFromCalc-addin.v0.0.3.x86_64-apple-darwin.tar.gz"
+    sha256 = "74aafb4beed28207a92461bf4b80c69d727a6579ee0d23b5acec9753196f2177"
+    url = "https://github.com/TimG1964/CallFromCalc.jl/releases/download/addin-v0.0.5/CallFromCalc-addin.v0.0.5.x86_64-apple-darwin.tar.gz"
 [[CallFromCalc_addin]]
 arch = "aarch64"
-git-tree-sha1 = "e62a34683358c70c8f33ed2a6aa2841181a9ebab"
+git-tree-sha1 = "6d7da7e5810f62062d6e1bb8b775c3fcefbcf744"
 os = "macos"
 
     [[CallFromCalc_addin.download]]
-    sha256 = "e7b0c8933e1b0311fa1ea6c8379bd3a43a215969b0edbf9cdad2e56463c6c57e"
-    url = "https://github.com/TimG1964/CallFromCalc.jl/releases/download/addin-v0.0.3/CallFromCalc-addin.v0.0.3.aarch64-apple-darwin.tar.gz"
+    sha256 = "b27569a83e30b40db2576ff599a0f998b94a57a45cc3041d9d599df2f21048db"
+    url = "https://github.com/TimG1964/CallFromCalc.jl/releases/download/addin-v0.0.5/CallFromCalc-addin.v0.0.5.aarch64-apple-darwin.tar.gz"
