@@ -60,10 +60,10 @@ JL(name; [argument1]; [argument2]; ...)
 
 |Argument|Description|
 |:-------|:----------|
-|`name`|The function's Calc name as text, such as `"JL.birthday"`. Upper and lower case are the same.|
+|`name`|The function's Calc name as text, such as `"JL.birthday"`. The `JL.` can be left out: `"birthday"` means the same, unless you have exposed a function with exactly that name. Upper and lower case are the same.|
 |`arguments...`|The function's arguments.|
 
-**Example.** After `=JLEVAL("@calc binom(n::Int, k::Int) = binomial(n, k)")`, `=JL("JL.binom"; 5; 2)` returns 10. Unlike `JLCALL`, `JL` converts 5 and 2 to the integers the function declares, and follows the function's options, such as `broadcast`.
+**Example.** After `=JLEVAL("@calc binom(n::Int, k::Int) = binomial(n, k)")`, `=JL("binom"; 5; 2)` returns 10. Unlike `JLCALL`, `JL` converts 5 and 2 to the integers the function declares, and follows the function's options, such as `broadcast`.
 
 ## [`JLERROR`](@id jlerror)
 Returns the last error in Julia in full, with its stack trace. A cell that failed shows only a short message. Calc recalculates `JLERROR` only when asked, with Ctrl+Shift+F9, or when the cell is entered again.

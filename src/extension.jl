@@ -7,8 +7,10 @@
 using .UnoidlWriter
 
 # These names are stored in every .ods file that uses the functions (ODF saves a call to JLEVAL
-# as ORG.CALLFROMCALC.CALLFROMCALC.JLEVAL), so they are a compatibility contract once released.
-# PROVISIONAL until v1.0. They must match native/callfromcalc.c.
+# as ORG.CALLFROMCALC.CALLFROMCALC.JLEVAL), so they are FIXED: changing
+# one breaks every existing spreadsheet. The first two must match native/callfromcalc.c. LibreOffice
+# only compares them as text: org.callfromcalc is not a domain anyone needs to own, and it names no
+# GitHub account, so the repository can move without changing it.
 const IMPL_NAME = "org.callfromcalc.CallFromCalc"
 const IFACE_NAME = "org.callfromcalc.XCallFromCalc"
 const EXTENSION_ID = "org.callfromcalc.extension"
@@ -35,8 +37,8 @@ function builtin_functions()
      SheetFunction("jlCall", "JLCALL", "Calls a Julia function with the given arguments. A function name ending in . broadcasts.",
                    [("function", "function", "The function: a name such as \"sum\", or an expression such as \"x -> 2x\"."),
                     ("arguments", "argument", "Numbers, text or ranges.")], ["string", "[]any"]),
-     SheetFunction("jl", "JL", "Calls a function exposed to Calc with @calc or expose_to_calc, by its name, e.g. JL(\"JL.f\"; A1).",
-                   [("name", "name", "The exposed function's Calc name, e.g. \"JL.f\"."),
+     SheetFunction("jl", "JL", "Calls a function exposed to Calc with @calc or expose_to_calc, by its name, e.g. JL(\"f\"; A1).",
+                   [("name", "name", "The exposed function's Calc name, e.g. \"JL.f\" or just \"f\"."),
                     ("arguments", "argument", "Numbers, text or ranges.")], ["string", "[]any"]),
      SheetFunction("jlError", "JLERROR", "The last error in Julia, with its stack trace.", NTuple{3,String}[], String[])]
 end
@@ -254,7 +256,7 @@ function build_extension(path::AbstractString; platform::AbstractString=host_pla
         "callfromcalc.components" => Vector{UInt8}(components_xml(lib)),
         "callfromcalc.rdb" => rdb_bytes([addin_interface(registry)]),
         "callfromcalc.functions" => Vector{UInt8}(functions_table(registry)),
-        "callfromcalc.config" => Vector{UInt8}(config),
+        "callfromcalc.config" => Vector{UInt8}(string("version=", pkgversion(@__MODULE__), "\n", config)),
         lib => read(library),
     ]
     write(path, zip_bytes(entries))
@@ -271,6 +273,8 @@ The add-in's settings, as the file `callfromcalc.config` in the extension (UTF-8
   CALLFROMCALC_COMMS_DIR, if set where LibreOffice runs, takes precedence.
 - `launch`: the command (program and arguments, separated by 0x1F) that starts Julia when a
   worksheet function finds no Julia server; empty: never start Julia.
+
+`build_extension` adds `version`, the package's, which the add-in tells Julia.
 """
 function addin_config(; comms_dir::AbstractString=comms_folder(), launch::AbstractVector=String[])
     any(s -> occursin(r"[\n\r\x1f]", s), [comms_dir; launch]) && error("Paths can't contain line breaks.")
@@ -283,14 +287,32 @@ end
 How the add-in starts Julia: this Julia, in `project`'s environment, running
 `CallFromCalc.serve_launched(startup)`, which includes the file `startup` (your `@calc`
 definitions), serves, and exits when LibreOffice does. `adhoc=false` turns off JLEVAL and JLCALL.
+`installed_options` reads `startup` and `adhoc` back from this command: change them together.
+
+`--threads=auto,1` gives asynchronous functions threads of their own, also before Julia 1.12.
 """
 function launch_command(; startup=nothing, project=Base.active_project(), adhoc::Bool=true)
     julia = joinpath(Sys.BINDIR, Base.julia_exename())
     code = "using CallFromCalc; CallFromCalc.serve_launched(" * (startup === nothing ? "nothing" : repr(abspath(startup))) *
            (adhoc ? "" : "; adhoc=false") * ")"
-    args = [julia, "--startup-file=no", "-e", code]
+    args = [julia, "--startup-file=no", "--threads=auto,1", "-e", code]
     project === nothing || insert!(args, 2, "--project=" * dirname(project))
     args
+end
+
+"""
+    installed_options(config)
+
+The options (`launch`, and if `launch` also `startup` and `adhoc`) of the `installme` that wrote the
+settings `config` (the text of `callfromcalc.config`), read from its launch command.
+"""
+function installed_options(config::AbstractString)
+    m = match(r"^launch=(.+)$"m, config)
+    m === nothing && return (launch=false,)
+    code = last(split(m[1], '\x1f'))
+    call = match(r"serve_launched\((nothing|\"(?:[^\"\\]|\\.)*\")(; adhoc=false)?\)$", code)
+    call === nothing && return (launch=true,)
+    (launch=true, startup=call[1] == "nothing" ? nothing : Meta.parse(call[1])::String, adhoc=call[2] === nothing)
 end
 
 _profile_args(profile) = profile === nothing ? String[] :
@@ -305,7 +327,7 @@ function _file_url(path)
 end
 
 """
-    CallFromCalc.install(; startup=nothing, launch=true, adhoc=true, profile=nothing, libreoffice=find_libreoffice(), quiet=false)
+    CallFromCalc.installme(; startup=nothing, launch=true, adhoc=true, profile=nothing, libreoffice=find_libreoffice(), quiet=false)
 
 Install the CallFromCalc extension into LibreOffice (with `unopkg add --force`), with the
 functions exposed so far in this session as named worksheet functions. Close LibreOffice first;
@@ -320,12 +342,14 @@ LibreOffice cannot start programs outside its sandbox, so it never launches Juli
 `adhoc=false` turns off `JLEVAL` and `JLCALL`, which can run any Julia code, in the Julia that
 the add-in starts, so that Calc can call only the functions exposed with `@calc` or
 `expose_to_calc`. It has no effect on a Julia you start yourself: use `serve(adhoc=false)`
-there. Each `install` or `register_functions` replaces the previous settings, so give it each
-time.
+there.
+
+Each `installme` replaces the previous settings, so give `startup`, `launch` and `adhoc` each time.
+([`register_functions`](@ref) keeps them.)
 
 `profile` selects a LibreOffice user profile folder other than the default (used by tests).
 """
-function install(; startup=nothing, launch::Bool=true, adhoc::Bool=true, profile=nothing,
+function installme(; startup=nothing, launch::Bool=true, adhoc::Bool=true, profile=nothing,
                  libreoffice::LibreOffice=find_libreoffice(), library=nothing,
                  registry=REGISTRY, quiet::Bool=false)
     lo = libreoffice
@@ -353,14 +377,23 @@ end
     register_functions(; kwargs...)
 
 Make the functions exposed with `@calc` or `expose_to_calc` available in Calc under their own
-names (`=JL.F(...)`): reinstalls the extension with them (see [`install`](@ref) for the
-options). Close LibreOffice first, and start it again afterwards. Until then,
-`=JL("JL.f"; ...)` calls them.
+names (`=JL.F(...)`): reinstalls the extension with them. Close LibreOffice first, and start it
+again afterwards. Until then, `=JL("f"; ...)` calls them.
+
+The options are those of [`installme`](@ref). The `startup`, `launch` and `adhoc` that you don't give
+stay as they were last installed; `startup=nothing` removes the startup file.
 
 Julia must expose the same functions in each session: put the code that does in a file, and
 give it as `startup` so that Julia started by the add-in includes it.
 """
-register_functions(; kwargs...) = install(; kwargs...)
+function register_functions(; profile=nothing, libreoffice::LibreOffice=find_libreoffice(), quiet::Bool=false, kwargs...)
+    inst = _installed_extension(libreoffice, profile)
+    file = inst === nothing || inst.folder === nothing ? "" : joinpath(inst.folder, "callfromcalc.config")
+    kept = isfile(file) ? installed_options(read(file, String)) : (;)
+    kept = Base.structdiff(kept, values(kwargs))
+    isempty(kept) || quiet || @info "Keeping the installed settings $(join(("$k=$(repr(v))" for (k, v) in pairs(kept)), ", "))."
+    installme(; profile, libreoffice, quiet, kept..., kwargs...)
+end
 
 """
     CallFromCalc.uninstall(; profile=nothing, libreoffice=find_libreoffice())
@@ -440,7 +473,7 @@ end
 
 # LibreOffice's first start with a profile rebuilds it and drops any extension that unopkg had
 # registered there, so start it once first if it never has been: that start creates user/config,
-# which unopkg does not. Skipped while LibreOffice is running (install warns about that).
+# which unopkg does not. Skipped while LibreOffice is running (installme warns about that).
 function _create_profile(lo::LibreOffice, profile; quiet::Bool=false, timeout::Real=120)
     isdir(joinpath(_user_profile(lo, profile), "config")) && return false
     libreoffice_running() && return false
@@ -450,7 +483,7 @@ function _create_profile(lo::LibreOffice, profile; quiet::Bool=false, timeout::R
     timer = Timer(_ -> process_running(p) && kill(p, Base.SIGKILL), timeout)
     try wait(p) finally close(timer) end
     isdir(joinpath(_user_profile(lo, profile), "config")) ||
-        @warn "LibreOffice did not create its user profile; if CallFromCalc functions show #NAME?, start LibreOffice once and run CallFromCalc.install() again."
+        @warn "LibreOffice did not create its user profile; if CallFromCalc functions show #NAME?, start LibreOffice once and run CallFromCalc.installme() again."
     true
 end
 
@@ -484,10 +517,10 @@ function status(; profile=nothing, io::IO=stdout)
     inst = _installed_extension(lo, profile)
     current = false
     if inst === nothing
-        say(false, "the extension is not installed: run CallFromCalc.install()")
+        say(false, "the extension is not installed: run CallFromCalc.installme()")
     else
         same = inst.version == pkgversion(@__MODULE__)
-        say(same, "extension $(inst.version) installed" * (same ? "" : ", but this package is $(pkgversion(@__MODULE__)): run CallFromCalc.install()"))
+        say(same, "extension $(inst.version) installed" * (same ? "" : ", but this package is $(pkgversion(@__MODULE__)): run CallFromCalc.installme()"))
         f = inst.folder === nothing ? "" : joinpath(inst.folder, "callfromcalc.functions")
         if isfile(f)
             current = read(f, String) == functions_table()

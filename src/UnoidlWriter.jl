@@ -34,7 +34,7 @@ struct UnoMethod
     params::Vector{UnoParam}
 end
 
-"Interface type with fully qualified `name`, e.g. `org.julialang.callfromcalc.XFunctions`."
+"Interface type with fully qualified `name`, e.g. `org.callfromcalc.XCallFromCalc`."
 struct UnoInterface
     name::String
     bases::Vector{String}

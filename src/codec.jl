@@ -28,9 +28,9 @@
 #
 # Elements of v and m are scalars (E, D, B, S, N): arrays do not nest.
 #
-# Requests: /eval sends the expression as UTF-8 text. /call sends
-#   S <function name>  <u32 nargs>  nargs values
-# Both may send the header X-CallFromCalc-NullDate: yyyy-mm-dd, the document's null date.
+# Requests: /invoke (and /touch) send
+#   S <method name>  <u32 nargs>  nargs values
+# with the header X-CallFromCalc-NullDate: yyyy-mm-dd, the document's null date.
 
 const T_EMPTY = UInt8('E')
 const T_DOUBLE = UInt8('D')
@@ -219,14 +219,22 @@ function write_table(io::IO, x)
     isempty(names) && return write(io, T_EMPTY)
     data = [Tables.getcolumn(cols, name) for name in names]
     # A NamedTuple of vectors need not have columns of equal length: short ones end in blanks.
-    m = Matrix{Any}(missing, 1 + maximum(length, data), length(names))
-    for (j, col) in enumerate(data)
-        m[1, j] = string(names[j])
-        for (i, v) in enumerate(col)
-            m[1+i, j] = v
-        end
+    nrows = maximum(length, data)
+    write(io, T_MAT, UInt32(1 + nrows), UInt32(length(names)))
+    for (name, col) in zip(names, data)
+        write_scalar(io, string(name))
+        write_column(io, col, nrows)
     end
-    write_value(io, m)
+end
+
+# A function of its own, so that it is compiled for the column's type: values needn't be boxed.
+function write_column(io::IO, col, nrows::Int)
+    for v in col
+        write_scalar(io, v)
+    end
+    for _ in length(col)+1:nrows
+        write_scalar(io, missing)
+    end
 end
 
 # ------------------------------------------------------------------ decoding
@@ -288,7 +296,7 @@ end
 "`decode_value(bytes)`: the value encoded in `bytes` (the inverse of `encode_value`)."
 decode_value(bytes::AbstractVector{UInt8}) = read_value(IOBuffer(bytes))
 
-"The function name and the arguments of a /call request."
+"The method name and the arguments of an /invoke request."
 function decode_call(body::AbstractVector{UInt8})
     io = IOBuffer(body)
     fn = read_value(io)
@@ -299,7 +307,7 @@ function decode_call(body::AbstractVector{UInt8})
     fn, args
 end
 
-"A /call request body: what the add-in sends (used by the tests)."
+"An /invoke request body: what the add-in sends (used by the precompile workload and the tests)."
 function encode_call(fn::AbstractString, args...)
     io = IOBuffer()
     write_value(io, String(fn))

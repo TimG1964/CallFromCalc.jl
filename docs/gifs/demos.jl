@@ -24,7 +24,7 @@ const DEMOS = Dict(
 "demo" => Demo((1466, 1089), 480, Dict("A"=>"2.6cm"), Dict(),
     ["A3"=>"A4", "E6"=>"E7", "A11"=>"A12", "B14"=>"B15", "A22"=>"A23", "A25"=>"A26"], [
     step(:julia, "using CallFromCalc"; after=1.5),
-    step(:julia, "serve(show_results=true)"; after=3),
+    step(:julia, "serve()"; after=3),
     step("A1", "Calling Julia from Calc"; after=1),
     step("A4", "=JLEVAL(\"using LinearAlgebra\")"; after=2),
     step(:row, "A7", [1, -2, 0]), step(:row, "A8", [2, 1, 0]), step(:row, "A9", [0, 0, 3]),

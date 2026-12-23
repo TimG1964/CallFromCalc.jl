@@ -16,15 +16,14 @@
 # needs LibreOffice and installs into the profile it is given.
 
 using CallFromCalc, Test
-using CallFromCalc: find_libreoffice, install, uninstall
+using CallFromCalc: find_libreoffice, installme, uninstall
 
 profile = abspath(ARGS[1])
 work = mktempdir()
 comms = joinpath(work, "comms")
 mkpath(comms)
-ENV["CALLFROMCALC_COMMS_DIR"] = comms                 # where install() tells the add-in to look
+ENV["CALLFROMCALC_COMMS_DIR"] = comms                 # where installme() tells the add-in to look
 ENV["CALLFROMCALC_LOG"] = nativelog = joinpath(work, "native.log")
-ENV["CALLFROMCALC_E2E_OUT"] = out = joinpath(work, "result.txt")
 
 startup = joinpath(work, "functions.jl")
 write(startup, """
@@ -41,33 +40,15 @@ CallFromCalc.SheetBridgeCore.handle_label(::Model) = "Model"
 @calc async=true handle=true slowmodel(scale::Float64) = (sleep(1); Model(scale))
 """)
 include(startup)
-install(; profile, startup)
+installme(; profile, startup)
 
-basic = read(joinpath(@__DIR__, "e2e_sweep.bas"), String)   # the macro LibreOffice runs
-xmlesc(s) = replace(s, '&' => "&amp;", '<' => "&lt;", '>' => "&gt;", '"' => "&quot;")
-write(joinpath(profile, "user", "basic", "Standard", "Module1.xba"), """
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE script:module PUBLIC "-//OpenOffice.org//DTD OfficeDocument 1.0//EN" "module.dtd">
-<script:module xmlns:script="http://openoffice.org/2000/script" script:name="Module1" script:language="StarBasic">$(xmlesc(basic))</script:module>
-""")
-
-lo = find_libreoffice()
-url = CallFromCalc._file_url(profile)
-t0 = time()
-p = run(pipeline(`$(lo.soffice) -env:UserInstallation=$url --headless --norestore macro:///Standard.Module1.Main`;
-                 stdout=devnull, stderr=devnull); wait=false)
-timer = Timer(_ -> process_running(p) && kill(p), 600)
-wait(p); close(timer)
-println("LibreOffice ran the macro in $(round(time() - t0; digits=1)) s (exit code $(p.exitcode))")
-
-result = isfile(out) ? read(out, String) : ""
-println("--- macro result\n", result, "---")
-get(k) = (m = match(Regex("^$k=(.*)\$", "m"), result); m === nothing ? nothing : strip(m[1]))
+include(joinpath(@__DIR__, "e2e_common.jl"))
+result = run_macro(find_libreoffice(), profile, joinpath(@__DIR__, "e2e_sweep.bas"))
 @testset "a sweep keeps the handle an asynchronous cell shows" begin
-    @test get("julia") == "42"
-    @test startswith(something(get("handle"), ""), "jl:Model#")
-    @test get("swept") == "2"
-    @test get("i3") == "12"
+    @test get(result, "julia", "") == "42"
+    @test startswith(get(result, "handle", ""), "jl:Model#")
+    @test get(result, "swept", "") == "2"
+    @test get(result, "i3", "") == "12"
 end
 if isfile(nativelog)
     println("--- native.log, sweeps\n", join(filter(contains("sweep"), readlines(nativelog)), "\n"), "\n---")

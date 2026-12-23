@@ -1,7 +1,7 @@
 using CallFromCalc
 using CallFromCalc: encode_value, decode_value, encode_failure, encode_call, decode_call, zip_bytes, crc32,
                    rdb_bytes, addin_interface, session_token, server_token, _nulldate, mangle, demangle,
-                   sheet_functions, functions_table, REGISTRY, stop
+                   sheet_functions, functions_table, REGISTRY
 using CallFromCalc.SheetBridgeCore
 const Core_ = CallFromCalc.SheetBridgeCore
 using Dates
@@ -59,6 +59,8 @@ isequalish(a, b) = isequal(a, b) && typeof(a) == typeof(b)
 # For a request that should fail: the server prints the error in the REPL, which is hidden here.
 quiet_post(args...) = redirect_stdout(() -> HTTP.post(args...), devnull)
 
+include("concurrency.jl")
+
 # A toy host, to test SheetBridgeCore on its own.
 struct ToyHost <: SheetHost end
 Core_.check_sheet_name(::ToyHost, name, is_default, existing) =
@@ -75,6 +77,14 @@ Toy function.
 """
 toyf(x::Real, n::Int=2) = x^n
 toyvec(v::Vector{Float64}) = sum(v)
+toyparam(v::AbstractVector{T}) where {T<:Real} = (T, sum(v))
+toysame(x::T, v::Vector{T}) where {T<:Integer} = (T, x + sum(v))
+toysmall(n::UInt8) = n
+toywhole(m::Matrix{Float64}, x::Float64) = sum(m) + x
+struct ToyUnequal end                           # == gives missing, as for some statistical types
+Base.:(==)(::ToyUnequal, ::Any) = missing
+toyunequal(x::Union{Missing,ToyUnequal}) = x isa ToyUnequal
+toydate(d::Date) = d
 const toycount = Ref(0)
 "A toy object for handles."
 struct ToyModel
@@ -222,7 +232,7 @@ end
             else
                 @test isequalish(got, expected(m))
             end
-            # a /call request with this range among other arguments
+            # a request with this range among other arguments
             io = IOBuffer()
             write(io, encode_value("f"), UInt32(3), encode_value(1.5), bytes, encode_value("z"))
             fn, args = decode_call(take!(io))
@@ -282,6 +292,52 @@ end
         @test Core_.coerce_arg(H, Vector{Int}, [1.0, 2.0]) == [1, 2]
         @test Core_.coerce_arg(H, Int, [1.0, 2.0]) == [1, 2]                # broadcast element-wise
         @test Core_.coerce_arg(H, Float64, "x") == "x"                      # left for the MethodError
+    end
+
+    @testset "arguments with type parameters, and values that don't fit" begin
+        r = Registry(ToyHost())
+        foreach(f -> expose!(r, f), (toyparam, toysame, toysmall, toyvec))
+        call(name, args...) = call_exposed(r, "jl.$name", Any[args...])
+        @test exposed_entry(r, "jl.toyparam").argtypes == [AbstractVector{T} where T<:Real]
+        @test exposed_entry(r, "jl.toysame").argtypes == [Integer, Vector{T} where T<:Integer]
+        @test call("toyparam", 5.0) == (Float64, 5.0)                       # a single cell
+        @test call("toyparam", [1.0 2.0]) == (Float64, 3.0)
+        @test call("toysame", 1.0, [2.0, 3.0]) === (Int, 6)                 # both arguments converted
+        @test call("toysmall", 200.0) === 0xc8
+        for x in (300.0, -1.0, 1e300)                                       # out of range: as it came
+            @test_throws MethodError call("toysmall", x)
+        end
+        H = ToyHost()
+        @test Core_.coerce_arg(H, Int, 1e20) === 1e20
+        @test Core_.coerce_arg(H, Vector{Any}, [1.0]) isa Vector{Any}
+        @test Core_.coerce_arg(H, Vector{Any}, 1.0) isa Vector{Any}
+        @test Core_.coerce_arg(H, Vector{T} where T<:AbstractString, "a") == ["a"]
+        C = CallFromCalc.CalcHost()
+        for x in (1e20, -1e300, Inf, NaN), T in (Date, DateTime)
+            @test Core_.coerce_arg(C, T, x) === x
+        end
+        @test Core_.coerce_arg(C, Date, 46369.0) == Date(2026, 12, 13)
+        @test Core_.coerce_arg(C, Union{Missing,Float64}, "") === missing
+        @test Core_.coerce_arg(C, Union{Missing,Float64}, ToyUnequal()) isa ToyUnequal
+    end
+
+    @testset "exposing functions while others are called" begin
+        r = Registry(ToyHost())
+        expose!(r, toyvec)
+        done = Threads.Atomic{Bool}(false)
+        readers = [Threads.@spawn begin
+                       n = 0
+                       while !done[]
+                           call_exposed(r, "jl.toyvec", Any[[1.0, 2.0]]) == 3.0 || error("wrong answer")
+                           n += length(exposed_list(r)); yield()
+                       end
+                       n
+                   end for _ in 1:4]
+        for k in 1:500
+            expose!(r, toysmall; name="jl.f$k"); yield()
+        end
+        done[] = true
+        @test all(t -> fetch(t) > 0, readers) && length(r) == 501
     end
 
     @testset "names in Calc and in the add-in" begin
@@ -370,6 +426,11 @@ end
         sweep_begin!(s); memo_handle(s, :k); @test sweep_end!(s) == 1
         n = handle_count(s); sweep_begin!(s); @test sweep_abort!(s) === nothing
         @test handle_count(s) == n && sweep_end!(s) == 0            # aborted: nothing freed, not sweeping
+        # a sweep whose end never came does not stop later ones for ever
+        s2 = HandleStore(; threshold=1); store_handle!(s2, 1)
+        sweep_begin!(s2); @test !sweep_wanted(s2)
+        s2.sweep_started -= 2 * Core_.SWEEP_TIMEOUT
+        @test sweep_wanted(s2)
     end
 
     @testset "a session for each Julia" begin
@@ -382,11 +443,14 @@ end
 
 @testset verbose=VERBOSE "Add-in and extension                          " begin
     @testset "exported and public names" begin
-        for f in (:install, :uninstall, :status, :stop)
+        for f in (:installme, :uninstall, :status)
             @test !Base.isexported(CallFromCalc, f) && isdefined(CallFromCalc, f)
             VERSION >= v"1.11" && @test Base.ispublic(CallFromCalc, f)
         end
-        @test all(f -> Base.isexported(CallFromCalc, f), (:serve, :register_functions, :expose_to_calc))
+        # those that CallFromExcel has too, by the same names, then ours
+        @test all(f -> Base.isexported(CallFromCalc, f), (:stop_server, :server_status, :display_results,
+                  :last_question, :last_answer, :answer_again, :serve, :args_from_calc, :register_functions, :expose_to_calc))
+        @test !any(f -> isdefined(CallFromCalc, f), (:install, :stop))
     end
 
     @testset "native library" begin
@@ -426,6 +490,16 @@ end
         off = CallFromCalc.launch_command(; startup=@__FILE__, adhoc=false)[end]
         @test endswith(off, "; adhoc=false)") && Meta.parseall(off).head === :toplevel
         @test endswith(CallFromCalc.launch_command(; adhoc=false)[end], "serve_launched(nothing; adhoc=false)")
+        @test "--threads=auto,1" in cmd
+        # what register_functions keeps: the options, read back from the settings
+        options(; launch=true, kw...) = CallFromCalc.installed_options("version=0.0.4\n" *
+            CallFromCalc.addin_config(; comms_dir="/c", launch=launch ? CallFromCalc.launch_command(; kw...) : String[]))
+        @test options() == (launch=true, startup=nothing, adhoc=true)
+        @test options(adhoc=false) == (launch=true, startup=nothing, adhoc=false)
+        odd = abspath(joinpath("a \"b\" \$c", "é; adhoc=false).jl"))
+        @test options(startup=odd) == (launch=true, startup=odd, adhoc=true)
+        @test options(startup=odd, adhoc=false) == (launch=true, startup=odd, adhoc=false)
+        @test options(launch=false) == (launch=false,)
         @test CallFromCalc._process_alive(getpid())
         @test CallFromCalc._profile_args("/p") == [Sys.iswindows() ? "-env:UserInstallation=file:///" * replace(abspath("/p"), '\\' => '/') :
                                                   "-env:UserInstallation=file:///p"]
@@ -457,7 +531,9 @@ end
 @testset verbose=VERBOSE "Server                                        " begin
     dir = mktempdir()
     CallFromCalc.comms_folder(dir)
-    serve(port=28800)
+    serve(false; port=28800)
+    # The add-in's request for each worksheet function; `eval_cell` is =JLEVAL(expression).
+    eval_cell(url, hdr, expr; post=HTTP.post, kw...) = post("$url/invoke", hdr, encode_call("jlEval", expr); kw...)
     try
         lines = readlines(joinpath(dir, "Port.txt"))
         port = parse(Int, lines[1])
@@ -466,27 +542,38 @@ end
         url = "http://127.0.0.1:$port"
         hdr = ["X-CallFromCalc-Token" => session_token[]]
 
-        @testset "eval and ping" begin
-            r = HTTP.post("$url/eval", hdr, "1+1")
+        @testset "JLEVAL and ping" begin
+            r = eval_cell(url, hdr, "1+1")
             @test decode_value(r.body) == 2.0
             @test HTTP.header(r, "X-CallFromCalc-Server") == server_token[]
-            @test decode_value(HTTP.post("$url/eval", hdr, "\"a\" * \"b\"").body) == "ab"
-            @test quiet_post("$url/eval", hdr, "error(\"boom\")").body[1] == UInt8('X')
+            @test decode_value(eval_cell(url, hdr, "\"a\" * \"b\"").body) == "ab"
+            @test eval_cell(url, hdr, "error(\"boom\")"; post=quiet_post).body[1] == UInt8('X')
             @test String(HTTP.post("$url/ping", hdr, "").body) == "CallFromCalc"
         end
 
-        @testset "call" begin
-            @test decode_value(HTTP.post("$url/call", hdr, encode_call("sum", [1.0, 2.0, 3.5])).body) == 6.5
-            @test decode_value(HTTP.post("$url/call", hdr, encode_call("sqrt.", [4.0, 9.0])).body) == [2.0, 3.0]
-            @test decode_value(HTTP.post("$url/call", hdr, encode_call("x -> 2x", 21.0)).body) == 42.0
-            @test quiet_post("$url/call", hdr, encode_call("nosuchfunction", 1.0)).body[1] == UInt8('X')
-            @test quiet_post("$url/call", hdr, UInt8[1, 2, 3]).body[1] == UInt8('X')   # malformed request
+        @testset "JLCALL" begin
+            jlcall(args...; post=HTTP.post) = post("$url/invoke", hdr, encode_call("jlCall", args...)).body
+            @test decode_value(jlcall("sum", [1.0, 2.0, 3.5])) == 6.5
+            @test decode_value(jlcall("x -> 2x", 21.0)) == 42.0
+            @test jlcall("nosuchfunction", 1.0; post=quiet_post)[1] == UInt8('X')
+            @test quiet_post("$url/invoke", hdr, UInt8[1, 2, 3]).body[1] == UInt8('X')   # malformed request
+        end
+
+        @testset "more than 64 MiB" begin                            # HTTP.jl 2's default limit
+            @test decode_value(HTTP.post("$url/invoke", hdr, encode_call("jlCall", "length", zeros(9_000_000))).body) == 9.0e6
         end
 
         @testset "null date" begin
-            d = HTTP.post("$url/eval", [hdr; "X-CallFromCalc-NullDate" => "1904-01-01"], "Dates.Date(1904,1,2)").body
+            d = eval_cell(url, [hdr; "X-CallFromCalc-NullDate" => "1904-01-01"], "Dates.Date(1904,1,2)").body
             @test decode_value(d) == 1.0
-            @test decode_value(HTTP.post("$url/eval", hdr, "Dates.Date(1899,12,31)").body) == 1.0
+            @test decode_value(eval_cell(url, hdr, "Dates.Date(1899,12,31)").body) == 1.0
+        end
+
+        @testset "a different version of the add-in" begin
+            message(v, expr) = String(eval_cell(url, [hdr; "X-CallFromCalc-Version" => v], expr; post=quiet_post).body)
+            @test occursin("extension is version 0.0.1", message("0.0.1", "error(\"boom\")"))
+            @test !occursin("extension is version", message(string(pkgversion(CallFromCalc)), "error(\"boom\")"))
+            @test message("0.0.1", "\"fine\"") == String(encode_value("fine"))           # only failures
         end
 
         # /invoke: what the add-in sends
@@ -498,13 +585,46 @@ end
             @test inv("jlCall", "sqrt.", [4.0, 9.0]) == [2.0, 3.0]
             expose_to_calc(toyf)
             @test inv("jl", "JL.toyf", 3.0) == 9.0
+            @test inv("jl", "toyf", 3.0) == inv("jl", "TOYF", 3.0) == 9.0      # without the prefix
+            expose_to_calc(toyvec; name="toyf")                              # an exact name comes first
+            @test inv("jl", "toyf", [1.0, 2.0]) == 3.0 && inv("jl", "JL.toyf", 3.0) == 9.0
+            delete!(REGISTRY.entries, "toyf")
             @test inv("jf" * mangle("JL.toyf"), 3.0, nothing) == 9.0
             b = quiet_post("$url/invoke", hdr, encode_call("jl", "JL.nosuch")).body
             @test b[1] == UInt8('X') && occursin("`JL.nosuch` isn't exposed", String(b[6:end]))
             err = inv("jlError")
-            @test startswith(err, "JL(\"JL.nosuch\"; args_from_calc...)") && occursin("isn't exposed", err)
+            @test startswith(err, "JL.nosuch(args_from_calc...)") && occursin("isn't exposed", err)
             @test HTTP.post("$url/invoke", hdr, encode_call("jlEval")).body[1] == UInt8('X')
             @test HTTP.post("$url/invoke", hdr, encode_call("whatever")).body[1] == UInt8('X')
+        end
+
+        # the record of the last call, for the REPL
+        @testset "repeating the last call" begin
+            @test inv("jlEval", "a_ = 1; a_ + 1") == 2.0
+            @test last_question == "a_ = 1; a_ + 1" && last_answer == 2 && isempty(args_from_calc) && answer_again() == 2
+            for (fn, question, answer) in (("sqrt.", "sqrt.(args_from_calc...)", [2.0, 3.0]), ("x -> 2x", "(x -> 2x)(args_from_calc...)", [8.0, 18.0]),
+                                           ("+", "(+)(args_from_calc...)", [4.0, 9.0]), ("Base.sum", "Base.sum(args_from_calc...)", 13.0))
+                @test inv("jlCall", fn, [4.0, 9.0]) == answer
+                @test last_question == question && last_answer == answer && answer_again() == answer
+            end
+            expose_to_calc(toyf)                                             # as the function gets them
+            @test inv("jl", "toyf", 3.0, 3.0) == 27.0
+            @test last_question == "toyf(args_from_calc...)" && args_from_calc == [3.0, 3] && args_from_calc[2] isa Int
+            @test answer_again() == 27.0
+            expose_to_calc(toywhole; broadcast=[:x])                         # one argument whole
+            @test inv("jl", "toywhole", [1.0 2.0], [1.0, 2.0]) == [4.0, 5.0]
+            @test last_question == "toywhole.(args_from_calc...)" && answer_again() == [4.0, 5.0]
+            quiet_post("$url/invoke", hdr, encode_call("jl", "toyf", "a"))   # an error: the cell's message
+            @test last_answer isa String && startswith(last_answer, "MethodError") && last_question == "toyf(args_from_calc...)"
+            @test_throws MethodError answer_again()
+            # asynchronous calls leave the record alone
+            q, a = last_question, last_answer
+            HTTP.post("$url/invoke", [hdr; "X-CallFromCalc-Async" => "1"], encode_call("jlEval", "1+1"))
+            @test last_question == q && last_answer == a
+            @test !display_results() && display_results(true) === nothing && display_results()
+            display_results(false)
+            @test server_status() == (running=true, pid=0, port=port, display_results=false)
+            empty!(REGISTRY)
         end
 
         # handles: memoised by the arguments, passed to other functions, swept
@@ -540,7 +660,7 @@ end
             r = HTTP.post("$url/invoke", hdr, encode_call(mk, 2.0))
             @test HTTP.header(r, "X-CallFromCalc-Sweep") == "1"
             @test String(HTTP.post("$url/sweep-begin", hdr, "").body) != ""
-            @test HTTP.header(HTTP.post("$url/eval", hdr, "1"), "X-CallFromCalc-Sweep", "") == ""
+            @test HTTP.header(eval_cell(url, hdr, "1"), "X-CallFromCalc-Sweep", "") == ""
             @test inv(mk, 2.0) == h                                   # "recalculation" asks for h only
             @test String(HTTP.post("$url/sweep-end", hdr, "").body) == string(n0 - 1)
             @test handle_count() == 1
@@ -569,10 +689,13 @@ end
             d = HTTP.post("$url/invoke", ah, encode_call("jlEval", "Dates.Date(1904,1,2)")).body
             @test decode_value(d) == 1.0                              # null date reaches the other thread
             empty!(REGISTRY)
+            n, bad = concurrency_errors(port, session_token[])
+            @test n > 100
+            @test bad == String[]                                     # each reply is its own request's
         end
 
         @testset "ad hoc calls turned off" begin
-            serve(port=28800, adhoc=false)                             # new port and tokens
+            serve(false; port=28800, adhoc=false)                      # new port and tokens
             url2 = "http://127.0.0.1:$(CallFromCalc._port[])"
             hdr2 = ["X-CallFromCalc-Token" => session_token[]]
             post2(path, body) = HTTP.post("$url2$path", hdr2, body).body
@@ -581,8 +704,9 @@ end
             toycount[] = 0
             @test refused(post2("/invoke", encode_call("jlEval", "toycount[] += 1")), "JLEVAL")
             @test refused(post2("/invoke", encode_call("jlCall", "x -> toycount[] += 1", 1.0)), "JLCALL")
-            @test refused(post2("/eval", "toycount[] += 1"), "/eval")
-            @test refused(post2("/call", encode_call("x -> toycount[] += 1", 1.0)), "/call")
+            for path in ("/eval", "/call")                             # there is no other way in
+                @test HTTP.post("$url2$path", hdr2, "toycount[] += 1"; status_exception=false).status == 404
+            end
             @test toycount[] == 0                                      # nothing ran
             # exposed functions still work, by either route, and so does JLERROR
             @test decode_value(post2("/invoke", encode_call("jl", "JL.toyf", 3.0))) == 9.0
@@ -592,21 +716,35 @@ end
             b = quiet_post("$url2/invoke", hdr2, encode_call("jl", "sum", 1.0)).body
             @test b[1] == UInt8('X') && occursin("isn't exposed", String(b[6:end]))
             empty!(REGISTRY)
-            serve(port=28800)                                          # on again by default
+            serve(false; port=28800)                                   # on again by default
             url = "http://127.0.0.1:$(CallFromCalc._port[])"
             hdr = ["X-CallFromCalc-Token" => session_token[]]
             @test inv("jlEval", "1+1") == 2.0
         end
 
         @testset "refused requests" begin
-            @test HTTP.post("$url/eval", ["X-CallFromCalc-Token" => "wrong"], "1"; status_exception=false).status == 409
-            @test HTTP.post("$url/eval", [], "1"; status_exception=false).status == 409
-            @test HTTP.get("$url/eval", hdr; status_exception=false).status == 405
-            @test HTTP.post("$url/eval", [hdr; "Origin" => "http://evil"], "1"; status_exception=false).status == 403
+            @test eval_cell(url, ["X-CallFromCalc-Token" => "wrong"], "1"; status_exception=false).status == 409
+            @test eval_cell(url, [], "1"; status_exception=false).status == 409
+            @test HTTP.get("$url/invoke", hdr; status_exception=false).status == 405
+            @test eval_cell(url, [hdr; "Origin" => "http://evil"], "1"; status_exception=false).status == 403
             @test HTTP.post("$url/nope", hdr, ""; status_exception=false).status == 404
         end
     finally
-        stop()
+        stop_server()
     end
     @test !isfile(joinpath(dir, "Port.txt"))
+    @test server_status().port == 0 && !server_status().running
+
+    @testset "a new Julia starts afresh, and removes its port file when it exits" begin
+        # not with what the precompile workload left in the package image
+        code = """
+            using CallFromCalc
+            print((last_question, last_answer, length(args_from_calc), server_status(), CallFromCalc.comms_folder() == ENV["CALLFROMCALC_COMMS_DIR"]))
+            serve(false; port=28900)
+            print(isfile(joinpath(ENV["CALLFROMCALC_COMMS_DIR"], "Port.txt")))"""
+        cmd = addenv(`$(Base.julia_cmd()) --project=$(pkgdir(CallFromCalc)) --startup-file=no -e $code`, "CALLFROMCALC_COMMS_DIR" => dir)
+        @test read(pipeline(cmd; stderr=devnull), String) ==
+              string(("", nothing, 0, (running=false, pid=0, port=0, display_results=false), true)) * "true"
+        @test !isfile(joinpath(dir, "Port.txt"))
+    end
 end

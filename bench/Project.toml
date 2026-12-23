@@ -1,0 +1,11 @@
+[deps]
+CallFromCalc = "57bff9dc-bd56-4082-8fe7-5a571b9bc3df"
+CallFromExcel = "f3634bd0-8fd6-492a-8a51-244143c927d5"
+DataFrames = "a93c6f00-e57d-5684-b7b6-d8193f3e46c0"
+HTTP = "cd3eb016-35fb-5094-929b-558a96fad6f3"
+Printf = "de0858da-6303-5e67-8744-51eddeeeb8d7"
+Random = "9a3f8284-a2c9-5f02-9a11-845980a1fd5c"
+Sockets = "6462fe0b-24de-5631-8697-dd941f90decc"
+
+[sources]
+CallFromCalc = {path = ".."}

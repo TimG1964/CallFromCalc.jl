@@ -12,13 +12,13 @@ CallFromCalc is a LibreOffice extension that lets you use any Julia function in 
  * CallFromCalc is the Calc counterpart of [CallFromExcel](https://github.com/PGS62/CallFromExcel.jl), by Philip Swannell. It is a separate package, but follows CallFromExcel's design and adapts parts of its code and of this documentation, including the examples.
 
 !!! note "Pre-release"
-    CallFromCalc is at version 0.0.x. Function names stored in documents may still change before version 1.0.
+    CallFromCalc is at version 0.0.x. The names that spreadsheets store for its functions are now fixed, so later versions will still open spreadsheets you save now. The Julia functions and their options may still change before version 1.0.
 
 !!! warning "Open only documents you trust"
     A document whose formulas call `JLEVAL` or `JLCALL` can run any Julia code when it recalculates, and LibreOffice's macro security does not cover add-in functions. See [Security](how_it_works.md#Security).
 
 ## Demo
-Here's a quick demonstration of CallFromCalc's functions in action. The Julia session on the left echoes each call from Calc on the right, as it was started with `serve(show_results=true)`. (Normally Calc starts Julia itself, without a window - see [Attaching to a running Julia session](attaching.md).) The annotations in brown text ("Formula at...") are there to make the demo clearer; they won't appear when you try CallFromCalc for yourself. To replay the GIF, refresh your browser (F5). Things to look for:
+Here's a quick demonstration of CallFromCalc's functions in action. The Julia session on the left echoes each call from Calc on the right, as it was started with `serve()`. (Normally Calc starts Julia itself, without a window - see [Attaching to a running Julia session](attaching.md).) The annotations in brown text ("Formula at...") are there to make the demo clearer; they won't appear when you try CallFromCalc for yourself. To replay the GIF, refresh your browser (F5). Things to look for:
  * **Complex numbers (E7).** `eigvals` returns the eigenvalues of the matrix in A7:C9 - something Calc has no function for. Two of them are complex, and come back as text that Calc's own complex-number functions, such as `IMREAL`, can read. The third is real, and comes back as a number. See [Marshalling](marshalling.md).
  * **Array formulas.** Formulas that return more than one value, such as those at E7 and B15, are entered with Ctrl+Shift+Enter. Calc then fills as many cells as the result needs. It calls Julia twice to do so, the first time to find the size, so each call appears twice on the left.
  * **Your own worksheet function (A12 and B15).** `@calc` turns a one-line Julia function into a worksheet function, `JL.birthday`, which `JL` can call straight away. With `broadcast=true`, it works over the range A15:A20: in a group of 23 people, it's more likely than not that two share a birthday. Once [registered](own_functions.md), it can also be called as `=JL.BIRTHDAY(A15:A20)`.

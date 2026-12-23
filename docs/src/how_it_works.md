@@ -10,7 +10,8 @@ Other points to note:
  * **Registering functions.** Calc learns what functions an add-in has from a type library in the extension, and reads it once per session. [`register_functions`](@ref) writes a new type library and the functions' descriptions, entirely in Julia, and reinstalls the extension with them. The C library stays the same.
  * **Documents store long names.** An `.ods` file stores `=JL.BIRTHDAY(23)` as a call of `ORG.CALLFROMCALC.CALLFROMCALC.JFJL_1BIRTHDAY`. Calc shows the long name if the function isn't registered.
  * **Object handles.** Excel tells an add-in when a cell stops using a value; Calc doesn't. So [handles](handles.md) are freed by a sweep: the add-in has Calc recalculate the documents that have called Julia, and Julia frees the objects that no formula asked for.
- * **Asynchronous functions** use Calc's `XVolatileResult` interface: the add-in returns a placeholder, and worker threads fill it in when Julia answers.
+ * **Asynchronous functions** use Calc's `XVolatileResult` interface: the add-in returns a placeholder, and worker threads fill it in when Julia answers. Cells that make the same call while it is being computed share the one computation.
+ * **Versions.** The add-in tells Julia which version of the package made the extension. If the Julia package's version differs, messages for calls that fail say so.
 
 ## Security
 
@@ -19,13 +20,13 @@ A document that calls `JLEVAL` or `JLCALL` can run any Julia code when it recalc
  * **Protected:** Julia listens only on 127.0.0.1 and answers only requests that carry the session token from its port file. That file is readable only by you on Linux and macOS, and it lives in your own temp folder on Windows. Requests from web pages are refused. The add-in checks that it is talking to the Julia that wrote the port file.
  * **Not protected:** what a document's formulas ask Julia to do. By default, Calc doesn't recalculate most formulas when it opens a document, but editing or recalculating it runs them.
  * **To allow only your own functions:** turn off `JLEVAL` and `JLCALL` - see [Turning off ad hoc calls](@ref adhoc).
- * **To limit exposure:** with `CallFromCalc.install(launch=false)`, Julia runs only when you start it. Prefer `@calc` functions over `JLEVAL` in documents you share.
+ * **To limit exposure:** with `CallFromCalc.installme(launch=false)`, Julia runs only when you start it. Prefer `@calc` functions over `JLEVAL` in documents you share.
 
 ### [Turning off ad hoc calls](@id adhoc)
 `JLEVAL` and `JLCALL` are on by default. If your documents need only [your own worksheet functions](own_functions.md), you can turn both off:
 
- * For the Julia that Calc starts, install with `CallFromCalc.install(startup="C:/MyCode/myfunctions.jl", adhoc=false)`, and restart LibreOffice. Give `adhoc=false` each time you run `install` or `register_functions`, as each call replaces the previous settings.
- * For a Julia session you start yourself, use `serve(adhoc=false)`. The setting made by `install` doesn't apply to it, and calling `serve()` again without `adhoc=false` turns them back on.
+ * For the Julia that Calc starts, install with `CallFromCalc.installme(startup="C:/MyCode/myfunctions.jl", adhoc=false)`, and restart LibreOffice. Give `adhoc=false` each time you run `installme`, which replaces all the previous settings. `register_functions` keeps them.
+ * For a Julia session you start yourself, use `serve(adhoc=false)`. The setting made by `installme` doesn't apply to it, and calling `serve()` again without `adhoc=false` turns them back on.
 
 Formulas that use them then show `#JULIA: JLEVAL is turned off...`, while `JL`, `JLERROR` and your own functions, such as `=JL.BIRTHDAY(23)`, work as before. No built-in worksheet function can change the setting.
 

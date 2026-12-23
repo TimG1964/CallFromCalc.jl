@@ -1,37 +1,4 @@
-REM TEST ONLY: the macro test/e2e_sweep.jl installs into a test profile and LibreOffice runs.
-REM See e2e_sweep.jl for what it checks.
-Option Explicit
-Dim Scratch As Object
-
-Function Jl(expr As String)
-    Scratch.setFormula("=JLEVAL(""" & Replace(expr, """", """""") & """)")
-    If Scratch.getError() <> 0 Then
-        Jl = "Err:" & Scratch.getError()
-    ElseIf Scratch.FormulaResultType2 = 1 Then
-        Jl = Scratch.getValue()
-    Else
-        Jl = Scratch.getString()
-    End If
-End Function
-
-Function Show(c As Object) As String
-    If c.getError() <> 0 Then
-        Show = "Err:" & c.getError()
-    ElseIf c.FormulaResultType2 = 1 Then
-        Show = CStr(c.getValue())
-    Else
-        Show = c.getString()
-    End If
-End Function
-
-Sub Report(text As String)
-    Dim f As Integer
-    f = FreeFile
-    Open Environ("CALLFROMCALC_E2E_OUT") For Output As #f
-    Print #f, text
-    Close #f
-End Sub
-
+REM TEST ONLY: the macro of e2e_sweep.jl, which says what it checks. Uses e2e_helpers.bas.
 Sub Main
     Dim text As String, doc As Object, sh As Object, i1 As Object, i3 As Object
     Dim t As Long, k As Integer, swept As Integer, g0 As Long, hi As String

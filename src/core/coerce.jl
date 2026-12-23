@@ -26,12 +26,23 @@ function coerce_arg(host::SheetHost, @nospecialize(T), x)
     end
     if is_array_type(T) && typeintersect(T, typeof(x)) === Union{}
         # A single cell for an array argument: a 1-element vector (or 1x1 matrix).
-        return coerce_array(host, T, T <: AbstractMatrix ? fill(x, 1, 1) : Any[x])
+        return coerce_array(host, T, T <: AbstractMatrix ? fill(x, 1, 1) : [x])
     end
     coerce_scalar(host, T, x)
 end
 
 is_array_type(@nospecialize(T)) = T isa Type && T <: AbstractArray
+
+# The declared element type of an array type; for `Vector{T} where T<:Real`, `Real` (eltype gives Any).
+function element_type(@nospecialize(T))
+    A = Base.unwrap_unionall(T)
+    A isa DataType || return eltype(T)          # a Union of array types
+    while A.name !== Base.unwrap_unionall(AbstractArray).name
+        A = supertype(A)
+    end
+    E = Base.rewrap_unionall(A.parameters[1], T)
+    E isa Type ? E : Any
+end
 
 function coerce_scalar(host::SheetHost, @nospecialize(T), x)
     (T === Any || x isa T) && return x
@@ -40,7 +51,12 @@ function coerce_scalar(host::SheetHost, @nospecialize(T), x)
     elseif x isa Float64
         if isinteger(x) && !(Float64 <: T)
             I = integer_target(T)
-            I === nothing || return I(x)
+            if I !== nothing
+                try
+                    return I(x)
+                catch             # out of I's range: leave it for the MethodError
+                end
+            end
         end
         Bool <: T && !(Float64 <: T) && (x == 0 || x == 1) && return x == 1
     elseif x isa AbstractString
@@ -66,9 +82,8 @@ function coerce_array(host::SheetHost, @nospecialize(T), x::AbstractArray)
         x = reshape(x, :, 1)
     end
     x isa T && return x
-    E = eltype(T)
-    E === Any && return x
-    y = map(identity, map(el -> coerce_scalar(host, E, el), x))
+    E = element_type(T)
+    y = E === Any ? x : map(identity, map(el -> coerce_scalar(host, E, el), x))
     y isa T && return y
     try
         convert(T, y)

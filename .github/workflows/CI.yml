@@ -85,10 +85,10 @@ jobs:
         run: |
           julia --project=. -e '
             using CallFromCalc, Test
-            using CallFromCalc: install, uninstall, status
+            using CallFromCalc: installme, uninstall, status
             profile = ENV["PROFILE"]
             @calc twice(x::Float64) = 2x
-            install(; profile)
+            installme(; profile)
             s = status(; profile)
             @test s.installed !== nothing && s.functions_current
             uninstall(; profile)
@@ -101,6 +101,14 @@ jobs:
       - name: End to end (a handle sweep keeps an asynchronous cell's handle)
         timeout-minutes: 15
         run: julia --project=. test/e2e_sweep.jl "$PROFILE"
+
+      - name: End to end (a handle sweep recalculates every document)
+        timeout-minutes: 15
+        run: julia --project=. test/e2e_documents.jl "$PROFILE"
+
+      - name: End to end (cells with the same asynchronous call share it)
+        timeout-minutes: 15
+        run: julia --project=. test/e2e_async.jl "$PROFILE"
 
   flatpak:
     # Flathub's LibreOffice, which can't start Julia: the test serves from its own Julia. Uses

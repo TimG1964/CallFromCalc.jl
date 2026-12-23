@@ -8,7 +8,7 @@
 # under the home folder, which the Flatpak can see (unlike /tmp). Not part of Pkg.test.
 
 using CallFromCalc, Test
-using CallFromCalc: find_libreoffice, install, uninstall, status, stop, portfile
+using CallFromCalc: find_libreoffice, installme, uninstall, status, portfile
 include(joinpath(@__DIR__, "e2e_common.jl"))
 
 try
@@ -19,9 +19,9 @@ work = mkpath(joinpath(homedir(), "callfromcalc-e2e-flatpak"))
 ENV["CALLFROMCALC_LOG"] = nativelog = joinpath(work, "native.log")   # the Flatpak sees it: it's under home
 
 @calc twice(x::Float64) = 2x
-# The Flatpak's profile does not exist yet: install must create it first (LibreOffice's first
+# The Flatpak's profile does not exist yet: installme must create it first (LibreOffice's first
 # start with a profile drops extensions that unopkg registered there).
-install()                        # says it can't launch Julia, and installs with launch off
+installme()                      # says it can't launch Julia, and installs with launch off
 serve()                            # in this Julia, for the Flatpak to call
 println("Port file: ", portfile(), isfile(portfile()) ? " (exists)" : " (missing)")
 
@@ -69,7 +69,7 @@ end
     @test vals == ["42", "42"]
     @test status().installed !== nothing
 end
-stop()
+stop_server()
 uninstall()
 rm(work; recursive=true, force=true)
 catch e

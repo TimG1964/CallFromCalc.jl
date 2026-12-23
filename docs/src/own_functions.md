@@ -50,16 +50,16 @@ See also [`@calc`](@ref) and [`expose_to_calc`](@ref) in the [Julia API](api.md)
 
 Calc reads the names of add-in functions once per session, from files in the extension, and has no way to add a name while it is running. So a new function needs `register_functions` and a restart of LibreOffice before `=JL.BIRTHDAY(23)` works. Until then, the formula shows `#NAME?`.
 
-**Without registering.** Any exposed function can be called at once through [`JL`](@ref jl), as `=JL("JL.birthday"; 23)`. This also works for functions exposed from a worksheet, such as with `=JLEVAL("@calc double(x) = 2x")`. But the Function Wizard can't show the function's help, and `async` has no effect.
+**Without registering.** Any exposed function can be called at once through [`JL`](@ref jl), as `=JL("birthday"; 23)` or `=JL("JL.birthday"; 23)`. This also works for functions exposed from a worksheet, such as with `=JLEVAL("@calc double(x) = 2x")`. But the Function Wizard can't show the function's help, and `async` has no effect.
 
 **When to register again.**
 
 |You change|What to do|
 |:---------|:---------|
 |A function's code|Include the file again in the Julia session that serves Calc, for example with `=JLCALL("include"; "C:/MyCode/myfunctions.jl")`. The worksheet function calls whatever the Julia function now does. Press Ctrl+Shift+F9 to recalculate the cells that use it.|
-|A function's name, arguments, docstring or `async`, or you add a function|Close LibreOffice, include the file in a new Julia session, run `register_functions(startup=...)`, and start LibreOffice again.|
+|A function's name, arguments, docstring or `async`, or you add a function|Close LibreOffice, include the file in a new Julia session, run `register_functions()`, and start LibreOffice again.|
 
-`register_functions` registers the functions exposed in the session you run it from, replacing those registered before. The `startup` file is what Julia runs when Calc starts it, so it must expose the same functions. A function that is registered but not exposed in the running Julia gives an error saying so.
+`register_functions` registers the functions exposed in the session you run it from, replacing those registered before. It keeps the `startup`, `launch` and `adhoc` settings last installed, except any that you give. The `startup` file is what Julia runs when Calc starts it, so it must expose the same functions. A function that is registered but not exposed in the running Julia gives an error saying so.
 
 ## Exposing existing functions
 

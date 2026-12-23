@@ -7,7 +7,7 @@ const WORK = get(ENV, "CALLFROMCALC_GIF_DIR", joinpath(tempdir(), "CallFromCalc-
 ENV["CALLFROMCALC_COMMS_DIR"] = joinpath(WORK, "comms")     # apart from the user's own
 
 using CallFromCalc, FFMPEG_jll
-using CallFromCalc: find_libreoffice, install
+using CallFromCalc: find_libreoffice, installme
 for f in ("sheets.jl", "win32.jl", "demos.jl", "functions.jl")
     include(joinpath(@__DIR__, f))
 end
@@ -32,7 +32,7 @@ function prepare_profile()
              setting("/org.openoffice.Setup/Product", "ooSetupLastVersion", "99.9"),      # no "What's new"
              setting("/org.openoffice.Office.Calc/Formula/Syntax", "SeparatorArg", ";")]  # as in the docs
     write(f, replace(read(f, String), "</oor:items>" => join(items) * "</oor:items>"))
-    install(; profile=PROFILE, startup=joinpath(@__DIR__, "functions.jl"))
+    installme(; profile=PROFILE, startup=joinpath(@__DIR__, "functions.jl"))
 end
 
 # Moving the cell cursor with arrow keys, from where it is known to be.

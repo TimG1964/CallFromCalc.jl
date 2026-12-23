@@ -6,11 +6,11 @@
  * experiment 003). No LibreOffice import libraries are linked: the few sal3/cppu3 functions
  * used are resolved at run time from the modules LibreOffice has already loaded.
  *
- * Every method of the add-in's interface (JLEVAL, JLCALL, JL, JLLASTERROR and the generated
+ * Every method of the add-in's interface (JLEVAL, JLCALL, JL, JLERROR and the generated
  * named functions) is forwarded generically: an HTTP/1.1 POST /invoke to Julia's
  * CallFromCalc.serve() with the method name and arguments, over a kept-alive loopback TCP
- * connection. The add-in knows nothing about what the functions do. The port file and the session and server tokens follow CallFromExcel.jl's
- * design (src/server.jl); values use the binary encoding specified in src/codec.jl.
+ * connection. The add-in knows nothing about what the functions do. Values use the binary
+ * encoding specified in src/codec.jl; src/server.jl describes the port file and tokens.
  *
  * Provenance: the port file, the session and server tokens, the request hardening and the
  * kept-alive HTTP client follow CallFromExcel.jl's design
@@ -26,6 +26,9 @@
  *   CALLFROMCALC_TIMEOUT_MS          how long to wait for Julia's answer (default 60000)
  *   CALLFROMCALC_CONNECT_TIMEOUT_MS  how long to wait for a connection (default 500)
  *   CALLFROMCALC_LOG                 log file for connection events and errors (default: none)
+ * For developers:
+ *   CALLFROMCALC_TIMING              1: also log how long each call took to encode, answer and decode
+ *   CALLFROMCALC_ANY_ARRAYS          if set, return arrays of numbers as [][]any, not [][]double
  */
 #if !defined(_WIN32) && !defined(_GNU_SOURCE)
 #define _GNU_SOURCE   /* dladdr */
@@ -83,7 +86,7 @@ typedef enum _typelib_TypeClass _typelib_TypeClass;
 #define CFO_EXPORT __attribute__((visibility("default")))
 #endif
 
-/* Stored in every .ods that uses the functions; must match src/extension.jl. PROVISIONAL. */
+/* Stored in every .ods that uses the functions, so never change them; must match src/extension.jl. */
 #define IMPL_NAME "org.callfromcalc.CallFromCalc"
 #define ADDIN_SERVICE "com.sun.star.sheet.AddIn"
 #define MY_IFACE "org.callfromcalc.XCallFromCalc"
@@ -282,24 +285,39 @@ static unsigned long long now_ms(void)
 #endif
 }
 
-/* ------------------------------------------------------------------ buffers */
-typedef struct { sal_Unicode *p; sal_Int32 len, cap; } WBuf;   /* UTF-16 */
-typedef struct { char *p; size_t len, cap; } BBuf;              /* bytes / UTF-8 */
+/* ------------------------------------------------------------------ buffers
+   If memory runs out (a call can pass millions of cells), a buffer sets `failed` and ignores
+   what is added from then on, rather than crash LibreOffice. Whoever sends or shows a buffer
+   that may be large checks `failed`. */
+typedef struct { sal_Unicode *p; sal_Int32 len, cap; int failed; } WBuf;   /* UTF-16 */
+typedef struct { char *p; size_t len, cap; int failed; } BBuf;              /* bytes / UTF-8 */
 
-static void wb_reserve(WBuf *b, sal_Int32 extra)
+/* Make room for `extra` more. Returns 0 if there is no memory. */
+static int wb_reserve(WBuf *b, sal_Int32 extra)
 {
-    if (b->len + extra <= b->cap)
-        return;
-    sal_Int32 cap = b->cap ? b->cap * 2 : 128;
-    while (cap < b->len + extra)
+    if (b->failed)
+        return 0;
+    if (extra <= b->cap - b->len)
+        return 1;
+    sal_Int64 need = (sal_Int64)b->len + extra, cap = b->cap ? (sal_Int64)b->cap * 2 : 128;
+    while (cap < need)
         cap *= 2;
-    b->p = (sal_Unicode *)realloc(b->p, (size_t)cap * sizeof(sal_Unicode));
-    b->cap = cap;
+    if (cap > 0x7FFFFFFF)
+        cap = 0x7FFFFFFF;
+    sal_Unicode *p = need > cap ? NULL : (sal_Unicode *)realloc(b->p, (size_t)cap * sizeof(sal_Unicode));
+    if (!p)
+    {
+        b->failed = 1;
+        return 0;
+    }
+    b->p = p;
+    b->cap = (sal_Int32)cap;
+    return 1;
 }
 static void wb_put(WBuf *b, sal_Unicode c)
 {
-    wb_reserve(b, 1);
-    b->p[b->len++] = c;
+    if (wb_reserve(b, 1))
+        b->p[b->len++] = c;
 }
 static void wb_ascii(WBuf *b, const char *s)
 {
@@ -307,19 +325,29 @@ static void wb_ascii(WBuf *b, const char *s)
         wb_put(b, (sal_Unicode)(unsigned char)*s);
 }
 
-static void bb_reserve(BBuf *b, size_t extra)
+static int bb_reserve(BBuf *b, size_t extra)
 {
-    if (b->len + extra <= b->cap)
-        return;
+    if (b->failed)
+        return 0;
+    if (extra <= b->cap - b->len)
+        return 1;
     size_t cap = b->cap ? b->cap * 2 : 256;
     while (cap < b->len + extra)
         cap *= 2;
-    b->p = (char *)realloc(b->p, cap);
+    char *p = (char *)realloc(b->p, cap);
+    if (!p)
+    {
+        b->failed = 1;
+        return 0;
+    }
+    b->p = p;
     b->cap = cap;
+    return 1;
 }
 static void bb_put(BBuf *b, const char *s, size_t n)
 {
-    bb_reserve(b, n);
+    if (!bb_reserve(b, n))
+        return;
     memcpy(b->p + b->len, s, n);
     b->len += n;
 }
@@ -328,7 +356,8 @@ static void bb_str(BBuf *b, const char *s) { bb_put(b, s, strlen(s)); }
 /* UTF-16 -> UTF-8, lone surrogates become U+FFFD. */
 static void bb_utf16(BBuf *b, const sal_Unicode *s, sal_Int32 n)
 {
-    bb_reserve(b, (size_t)n * 3);
+    if (!bb_reserve(b, (size_t)n * 3))   /* enough: a surrogate pair, 2 units, becomes 4 bytes */
+        return;
     for (sal_Int32 i = 0; i < n; ++i)
     {
         unsigned long c = s[i];
@@ -338,7 +367,6 @@ static void bb_utf16(BBuf *b, const sal_Unicode *s, sal_Int32 n)
             {
                 c = 0x10000 + ((c - 0xD800) << 10) + (s[i + 1] - 0xDC00);
                 ++i;
-                bb_reserve(b, 4);
             }
             else
                 c = 0xFFFD;
@@ -583,6 +611,7 @@ static pthread_mutex_t g_launch_lock = PTHREAD_MUTEX_INITIALIZER, g_cfg_lock = P
 
 static char g_cfg_comms[2048];      /* UTF-8; empty: not set */
 static char g_cfg_launch[8192];     /* fields separated by 0x1F; empty: never start Julia */
+static char g_cfg_version[32];      /* the package version this extension was made by */
 static int g_cfg_loaded;
 
 static void load_config(void)
@@ -605,6 +634,8 @@ static void load_config(void)
                     snprintf(g_cfg_comms, sizeof g_cfg_comms, "%s", line + 10);
                 else if (strncmp(line, "launch=", 7) == 0)
                     snprintf(g_cfg_launch, sizeof g_cfg_launch, "%s", line + 7);
+                else if (strncmp(line, "version=", 8) == 0)
+                    snprintf(g_cfg_version, sizeof g_cfg_version, "%s", line + 8);
             }
             fclose(f);
         }
@@ -857,6 +888,8 @@ static int spawn_julia(void)
     while (environ[ne])
         ++ne;
     char **envp = (char **)calloc(ne + 3, sizeof *envp);
+    if (!envp)
+        return 0;
     char pidvar[64], dirvar[4200];
     size_t k = 0;
     for (size_t i = 0; i < ne; ++i)
@@ -1041,6 +1074,7 @@ static sock_t connect_loopback(int port, long timeout_ms)
 }
 
 #define NOT_ANSWERING "not connected (Julia is not answering; run serve() again)"
+#define NO_MEMORY "LibreOffice does not have enough memory for this call"
 
 /* Connects to the server that port file text `pf` names. */
 static const char *connect_portfile(Conn *c, const char *pf)
@@ -1120,7 +1154,7 @@ static int ci_prefix(const char *line, const char *name)   /* case-insensitive "
     return 1;
 }
 
-typedef enum { RR_OK, RR_SEND_FAILED, RR_CLOSED_EARLY, RR_TIMEOUT, RR_BAD_RESPONSE } RResult;
+typedef enum { RR_OK, RR_SEND_FAILED, RR_CLOSED_EARLY, RR_TIMEOUT, RR_BAD_RESPONSE, RR_NO_MEMORY } RResult;
 
 typedef struct
 {
@@ -1135,13 +1169,19 @@ typedef struct
 static RResult exchange(Conn *c, const char *path, const char *extra_headers, const char *body, size_t body_len, Response *r)
 {
     BBuf req = { 0 };
-    char hdr[768];
+    char hdr[1024];
+    load_config();
     snprintf(hdr, sizeof hdr,
-             "POST %s HTTP/1.1\r\nHost: 127.0.0.1:%d\r\nX-CallFromCalc-Token: %s\r\n%s"
-             "Content-Length: %lu\r\n\r\n",
-             path, c->port, c->token, extra_headers, (unsigned long)body_len);
+             "POST %s HTTP/1.1\r\nHost: 127.0.0.1:%d\r\nX-CallFromCalc-Token: %s\r\n"
+             "X-CallFromCalc-Version: %s\r\n%sContent-Length: %llu\r\n\r\n",
+             path, c->port, c->token, g_cfg_version, extra_headers, (unsigned long long)body_len);
     bb_str(&req, hdr);
     bb_put(&req, body, body_len);
+    if (req.failed)
+    {
+        free(req.p);
+        return RR_NO_MEMORY;
+    }
     set_timeout(c->sock, env_long(c->timeout_env, c->timeout_default));
     int sent = send_all(c->sock, req.p, req.len);
     free(req.p);
@@ -1150,10 +1190,14 @@ static RResult exchange(Conn *c, const char *path, const char *extra_headers, co
 
     BBuf in = { 0 };
     size_t head_end = 0;
-    long content_length = -1;
+    long long content_length = -1;
     for (;;)
     {
-        bb_reserve(&in, 4096);
+        if (!bb_reserve(&in, 4096))
+        {
+            free(in.p);
+            return RR_NO_MEMORY;
+        }
         size_t room = in.cap - in.len;
         int k = (int)recv(c->sock, in.p + in.len, room > (1u << 30) ? (1 << 30) : (int)room, 0);
         if (k <= 0)
@@ -1198,7 +1242,7 @@ static RResult exchange(Conn *c, const char *path, const char *extra_headers, co
                     if (!eol)
                         break;
                     if (ci_prefix(line, "content-length:"))
-                        content_length = strtol(line + 15, NULL, 10);
+                        content_length = strtoll(line + 15, NULL, 10);
                     else if (ci_prefix(line, "connection:") && strstr(line, "close") && strstr(line, "close") < eol)
                         r->close_after = 1;
                     else if (ci_prefix(line, "transfer-encoding:"))
@@ -1227,16 +1271,15 @@ static RResult exchange(Conn *c, const char *path, const char *extra_headers, co
                     return RR_BAD_RESPONSE;
                 }
                 if (head_end + (size_t)content_length > in.len)   /* one allocation for the body */
-                    bb_reserve(&in, head_end + (size_t)content_length + 1 - in.len);
+                    bb_reserve(&in, head_end + (size_t)content_length + 1 - in.len);   /* (checked above) */
             }
         }
         if (head_end && in.len >= head_end + (size_t)content_length)
             break;
     }
-    r->body.p = NULL;
-    r->body.len = r->body.cap = 0;
-    bb_put(&r->body, in.p + head_end, (size_t)content_length);
-    free(in.p);
+    memmove(in.p, in.p + head_end, (size_t)content_length);
+    in.len = (size_t)content_length;
+    r->body = in;
     return RR_OK;
 }
 
@@ -1273,6 +1316,11 @@ static const char *julia_post(Conn *c, const char *path, const char *extra_heade
             logf_("timed out waiting for Julia");
             return "timed out waiting for Julia";
         }
+        if (rr == RR_NO_MEMORY)
+        {
+            logf_("not enough memory for a call");
+            return NO_MEMORY;
+        }
         logf_("request failed (%d) on a %s connection", (int)rr, reused ? "reused" : "new");
         /* A stale kept-alive connection (Julia restarted, or the server closed it): the
            request never reached Julia, so it is safe to retry on a fresh connection. */
@@ -1294,6 +1342,8 @@ static void put_ustr(BBuf *b, const rtl_uString *s)
     put_u8(b, 'S');
     put_u32(b, 0);
     bb_utf16(b, s->buffer, s->length);
+    if (b->failed)
+        return;
     sal_uInt32 n = (sal_uInt32)(b->len - at - 5);
     memcpy(b->p + at + 1, &n, 4);
 }
@@ -1370,7 +1420,8 @@ static void put_range(BBuf *b, const uno_Sequence *outer)
         put_u32(b, (sal_uInt32)nc);
     if (all_double)
     {
-        bb_reserve(b, (size_t)nr * (size_t)nc * 8);
+        if (!bb_reserve(b, (size_t)nr * (size_t)nc * 8))
+            return;
         for (sal_Int32 c = 0; c < nc; ++c)
             for (sal_Int32 r = 0; r < nr; ++r)
             {
@@ -1725,6 +1776,12 @@ static void jl_invoke(const typelib_InterfaceMethodTypeDescription *m, uno_Any *
             default: put_u8(&body, 'E'); ++n; break;
         }
     }
+    if (body.failed)
+    {
+        free(body.p);
+        any_errorz(ret, NO_MEMORY);
+        return;
+    }
     memcpy(body.p + count_at, &n, 4);
     char hdr[256], nd[64];
     null_date(props, nd, sizeof nd);
@@ -2061,10 +2118,14 @@ static void touch_handle(const BBuf *body, const char *hdr)
    - Calc calls removeResultListener only when the document closes (or at once, for the
      Function Wizard's temporary listener).
    So results are kept in a table keyed by the request (function, arguments, null date). A
-   finished result is removed from the table when the call that its modified() caused asks for
-   it again ("consumed"), so a later recalculation computes afresh, as Excel-DNA's async
-   functions do. Locks: g_vlock guards the table, queue, models and each result's fields; it is
-   never held while calling into LibreOffice. */
+   finished result is removed from the table once the calls that its modified() caused have
+   asked for it again, so a later recalculation computes afresh, as Excel-DNA's async functions
+   do. Several cells may share one result (the same formula in each): `waiting` counts the calls
+   that were given it unfinished, and each may ask once more. A cell can be recalculated while
+   it waits, or cleared, so that count can be too high: hence the time limit, KEEP_MS, after
+   which a finished result is not handed out again. Locks: g_vlock guards the table, queue,
+   models and each result's fields; it is never held while calling into LibreOffice. */
+#define KEEP_MS 3000
 
 typedef struct VRes
 {
@@ -2079,6 +2140,8 @@ typedef struct VRes
     char hdr[256];
     unsigned hash;
     int in_table;
+    int waiting;                   /* calls given this result before it was done */
+    unsigned long long done_at;    /* now_ms() when done */
     struct VRes *next;             /* hash chain */
     struct VRes *qnext;            /* job queue */
 } VRes;
@@ -2087,9 +2150,9 @@ typedef struct VRes
 static VRes *g_vtable[VTABLE_SIZE];
 static VRes *g_qhead, *g_qtail;
 static int g_workers;
-#define MAX_MODELS 64
-static uno_Interface *g_models[MAX_MODELS];   /* documents that called us, for sweeps */
-static int g_nmodels;
+static uno_Interface **g_models;   /* documents that called us, for sweeps */
+static int g_nmodels, g_models_cap;
+static int g_models_missed;        /* no memory to record one: a sweep would free handles it shows */
 static long g_sweeping;
 
 #ifdef _WIN32
@@ -2174,15 +2237,22 @@ static void SAL_CALL vres_dispatch(uno_Interface *pThis, const typelib_TypeDescr
         uno_Interface *l = *(uno_Interface **)pArgs[0];
         if (!l)
             return;
-        l->acquire(l);
         uno_Any copy;
         int done;
         VLOCK();
         if (v->nls == v->cap)
         {
-            v->cap = v->cap ? 2 * v->cap : 2;
-            v->ls = (uno_Interface **)realloc(v->ls, (size_t)v->cap * sizeof *v->ls);
+            int cap = v->cap ? 2 * v->cap : 2;
+            uno_Interface **ls = (uno_Interface **)realloc(v->ls, (size_t)cap * sizeof *ls);
+            if (!ls)   /* no memory: the cell stays #N/A */
+            {
+                VUNLOCK();
+                return;
+            }
+            v->ls = ls;
+            v->cap = cap;
         }
+        l->acquire(l);
         v->ls[v->nls++] = l;
         done = v->done;
         if (done)
@@ -2222,6 +2292,34 @@ static unsigned fnv1a(unsigned h, const char *p, size_t n)
 
 static void finish(uno_Any *ret, const char *err, Response *r);
 
+static int expired(const VRes *v) { return v->done && now_ms() - v->done_at > KEEP_MS; }
+
+/* Takes the finished results that no call will be given any more out of the table, so that
+   they don't keep their memory. */
+static void drop_expired(void)
+{
+    VRes *dead = NULL;
+    VLOCK();
+    for (int i = 0; i < VTABLE_SIZE; ++i)
+        for (VRes *v = g_vtable[i], *next; v; v = next)
+        {
+            next = v->next;
+            if (expired(v))
+            {
+                unlink_vres(v);
+                v->next = dead;
+                dead = v;
+            }
+        }
+    VUNLOCK();
+    while (dead)
+    {
+        VRes *next = dead->next;
+        vres_release(&dead->iface);   /* the table's reference */
+        dead = next;
+    }
+}
+
 static void *worker_main(void *arg)
 {
     (void)arg;
@@ -2247,11 +2345,15 @@ static void *worker_main(void *arg)
         if (sweep)
             maybe_start_sweep();
 
+        drop_expired();
         VLOCK();
         v->value = value;
         v->done = 1;
+        v->done_at = now_ms();
         int n = v->nls;
         uno_Interface **ls = n ? (uno_Interface **)malloc((size_t)n * sizeof *ls) : NULL;
+        if (!ls)
+            n = 0;
         for (int i = 0; i < n; ++i)
         {
             ls[i] = v->ls[i];
@@ -2259,7 +2361,7 @@ static void *worker_main(void *arg)
         }
         /* Nobody is listening (the cell was deleted, or Calc has not yet called
            addResultListener, which will report the value at once): nothing will ask again. */
-        int drop = n == 0 && v->in_table;
+        int drop = v->nls == 0 && v->in_table;
         if (drop)
             unlink_vres(v);
         VUNLOCK();
@@ -2310,15 +2412,23 @@ static void start_thread(thread_fn fn)
 static void async_invoke(BBuf *body, const char *hdr, uno_Any *ret)
 {
     unsigned h = fnv1a(fnv1a(2166136261u, body->p, body->len), hdr, strlen(hdr));
-    VRes *v, *consumed = NULL;
+    VRes *v, *consumed = NULL, *old = NULL;
     VLOCK();
     for (v = g_vtable[h % VTABLE_SIZE]; v; v = v->next)
         if (v->hash == h && v->body_len == body->len && strcmp(v->hdr, hdr) == 0
             && memcmp(v->body, body->p, body->len) == 0)
             break;
+    if (v && expired(v))
+    {
+        unlink_vres(v);
+        old = v;
+        v = NULL;
+    }
     if (v)
     {
-        if (v->done)   /* the recalculation its answer caused: hand it over, compute afresh next time */
+        if (!v->done)
+            ++v->waiting;
+        else if (--v->waiting <= 0)   /* the last recalculation its answer caused */
         {
             unlink_vres(v);
             consumed = v;
@@ -2331,6 +2441,16 @@ static void async_invoke(BBuf *body, const char *hdr, uno_Any *ret)
         return;
     }
     v = (VRes *)calloc(1, sizeof *v);
+    if (!v)
+    {
+        VUNLOCK();
+        free(body->p);
+        if (old)
+            vres_release(&old->iface);
+        any_errorz(ret, NO_MEMORY);
+        return;
+    }
+    v->waiting = 1;
     v->iface.acquire = vres_acquire;
     v->iface.release = vres_release;
     v->iface.pDispatcher = vres_dispatch;
@@ -2353,6 +2473,8 @@ static void async_invoke(BBuf *body, const char *hdr, uno_Any *ret)
     p_uno_type_any_construct(ret, &v, t_volres, NULL);
     VSIGNAL();
     VUNLOCK();
+    if (old)
+        vres_release(&old->iface);
     for (int i = 0; i < start; ++i)
         start_thread(worker_main);
 }
@@ -2362,7 +2484,8 @@ static void async_invoke(BBuf *body, const char *hdr, uno_Any *ret)
    mark and sweep (src/core/handles.jl): when it wants a sweep it says so in a reply
    (X-CallFromCalc-Sweep), and a sweep thread here tells Julia it begins, recalculates every
    document that has called the add-in (XCalculatable::calculateAll, like Ctrl+Shift+F9), and
-   tells Julia it has ended; Julia then frees the handles no formula asked for. */
+   tells Julia it has ended; Julia then frees the handles no formula asked for. If a document
+   can't be recalculated, it tells Julia to abandon the sweep instead, which frees nothing. */
 
 static void add_model(uno_Interface *props)
 {
@@ -2372,7 +2495,19 @@ static void add_model(uno_Interface *props)
     int known = 0;
     for (int i = 0; i < g_nmodels && !known; ++i)
         known = g_models[i] == props;
-    if (!known && g_nmodels < MAX_MODELS)
+    if (!known && g_nmodels == g_models_cap)
+    {
+        int cap = g_models_cap ? 2 * g_models_cap : 16;
+        uno_Interface **p = (uno_Interface **)realloc(g_models, (size_t)cap * sizeof *p);
+        if (p)
+        {
+            g_models = p;
+            g_models_cap = cap;
+        }
+        else
+            g_models_missed = known = 1;
+    }
+    if (!known)
     {
         props->acquire(props);
         g_models[g_nmodels++] = props;
@@ -2386,8 +2521,6 @@ static int recalc_document(uno_Interface *props)
     int y, m, d;
     if (!get_null_date(props, &y, &m, &d))   /* closed: calculateAll would quietly do nothing */
         return 0;
-    if (!td_queryInterface || !td_calculateAll)
-        return 1;
     void *qargs[1] = { &t_calculatable };
     uno_Any q, exc, *pexc = &exc;
     props->pDispatcher(props, td_queryInterface, &q, qargs, &pexc);
@@ -2430,9 +2563,12 @@ static void *sweep_main(void *arg)
     }
     free(r.body.p);
     __atomic_store_n(&g_sweep_marking, 1, __ATOMIC_SEQ_CST);
-    uno_Interface *models[MAX_MODELS];
     VLOCK();
     int n = g_nmodels;
+    uno_Interface **models = (uno_Interface **)malloc((size_t)(n ? n : 1) * sizeof *models);
+    int complete = models && !g_models_missed && td_queryInterface && td_calculateAll;
+    if (!complete)
+        n = 0;
     for (int i = 0; i < n; ++i)
     {
         models[i] = g_models[i];
@@ -2458,9 +2594,24 @@ static void *sweep_main(void *arg)
         }
         models[i]->release(models[i]);
     }
+    free(models);
     __atomic_store_n(&g_sweep_marking, 0, __ATOMIC_SEQ_CST);
-    err = julia_post(&c, "/sweep-end", "", "", 0, &r);
-    if (!err)
+    if (complete)
+    {
+        err = julia_post(&c, "/sweep-end", "", "", 0, &r);
+        if (!err && r.status != 200)
+        {
+            free(r.body.p);
+            err = "HTTP error";
+        }
+    }
+    if (!complete || err)   /* else Julia would wait for the end, and not ask for another sweep */
+    {
+        logf_("sweep: abandoned (%s)", complete ? err : "could not recalculate every document");
+        if (!julia_post(&c, "/sweep-abort", "", "", 0, &r))
+            free(r.body.p);
+    }
+    else
     {
         char freed[32];
         size_t k = r.body.len < sizeof freed - 1 ? r.body.len : sizeof freed - 1;
@@ -2577,6 +2728,8 @@ static void SAL_CALL factory_release(uno_Interface *p) { (void)p; }
 static uno_Interface *new_addin(void)
 {
     CObj *o = (CObj *)calloc(1, sizeof(CObj));
+    if (!o)
+        return NULL;
     o->iface.acquire = addin_acquire;
     o->iface.release = addin_release;
     o->iface.pDispatcher = addin_dispatch;

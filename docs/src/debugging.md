@@ -4,11 +4,12 @@ A cell whose call failed shows a short message, such as `#JULIA: MethodError: no
 
 Every call leaves a trace behind in Julia, so a problem can be debugged at the REPL without needing to repeat the call from Calc. For that, use a Julia session with a REPL - see [Attaching to a running Julia session](attaching.md).
 
-* `CallFromCalc.last_question` is the expression that was evaluated - either the exact string passed to `JLEVAL`, or a description of the call, such as `myfunction(args_from_calc...)`.
-* `CallFromCalc.last_answer` is the value returned by the last call that succeeded.
-* `CallFromCalc.args_from_calc` holds the arguments most recently passed from Calc, as they arrived. To repeat a call, evaluate `myfunction(CallFromCalc.args_from_calc...)`, with `@enter` or your own debugging tools in front of it if you like. For [your own worksheet functions](own_functions.md), these are the arguments before conversion to the types the function declares.
+* [`last_question`](@ref) is the last call, as an expression that repeats it: either the exact string passed to `JLEVAL`, or a function call such as `myfunction(args_from_calc...)`.
+* [`args_from_calc`](@ref) holds the arguments of that call, as the function received them: handles replaced by the objects they stand for and, for [your own worksheet functions](own_functions.md), values converted to the types the function declares.
+* [`last_answer`](@ref) is the value it returned or, if it failed, the message sent to the cell.
+* [`answer_again()`](@ref answer_again) evaluates `last_question` again. Put `@enter` or your own debugging tools in front of it if you like.
 
-All of these only reflect the most recent call, so debug before making another one. With `serve(show_results=true)`, each call and its result is also echoed to the Julia console as it happens.
+All of these only reflect the most recent call, so debug before making another one. Calls of [asynchronous functions](own_functions.md#Asynchronous-functions) are not recorded, as several can run at once. After `serve()`, each call and its result are also echoed to the Julia console as they happen; [`display_results(false)`](@ref display_results) turns that off.
 
 **If Calc started Julia**, there is no console. Its output, including errors in your startup file, goes to `julia.log` in the comms folder: `=JLEVAL("CallFromCalc.comms_folder()")` says where that is, as does `CallFromCalc.comms_folder()` in any Julia session. If Julia won't start, look there first.
 

@@ -6,12 +6,14 @@ CurrentModule = CallFromCalc
 
 The Julia functions of the CallFromCalc package that you might call yourself. The worksheet functions are documented in [Worksheet functions](functions.md).
 
-`using CallFromCalc` makes most of these available by name. `install`, `uninstall`, `status` and `stop` are not exported, as other packages may use such general names, so call them with the package's name in front, as in `CallFromCalc.install()`.
+`using CallFromCalc` makes most of these available by name. `installme`, `uninstall` and `status` are not exported, so call them with the package's name in front, as in `CallFromCalc.installme()`.
+
+Where CallFromExcel.jl has the same function, the name is the same: see [Differences from CallFromExcel](differences.md).
 
 ## Installation
 
 ```@docs
-install
+installme
 register_functions
 uninstall
 status
@@ -38,7 +40,20 @@ handle_sweep_threshold
 
 ```@docs
 serve
-stop
+stop_server
+server_status
+display_results
+```
+
+## Debugging
+
+See [Debugging](debugging.md) for how to use these.
+
+```@docs
+last_question
+args_from_calc
+last_answer
+answer_again
 ```
 
 ## Types
@@ -46,5 +61,3 @@ stop
 ```@docs
 CalcError
 ```
-
-The variables `last_question`, `last_answer` and `args_from_calc` are described in [Debugging](debugging.md).

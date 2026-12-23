@@ -6,7 +6,11 @@
 #   * Header names are X-CallFromCalc-Token / X-CallFromCalc-Server.
 #   * One port file per user (<comms folder>/Port.txt), not one per host process: in Phase 1
 #     the user starts the server from the REPL, and Julia does not know LibreOffice's PID.
-#   * Endpoints /invoke (what the add-in uses), /eval, /call (for debugging) and /ping; requests and replies use the binary codec in codec.jl.
+#   * One endpoint for every worksheet function, /invoke (and /touch, /sweep-* and /ping);
+#     requests and replies use the binary codec in codec.jl.
+#   * Asynchronous calls run at the same time as others, so a call keeps its arguments and its
+#     answer in local variables; last_question, last_answer and args_from_calc are only a record
+#     for debugging, made by synchronous calls and never read back by the server.
 #
 # Port file, one item per line: port, session token, package version, server token.
 # The add-in sends the session token with every request (so only someone who can read the
@@ -17,8 +21,8 @@ const _server = Ref{Any}(nothing)
 const _port = Ref(0)
 const session_token = Ref("")
 const server_token = Ref("")
-const _show_results = Ref(false)
-const _adhoc = Ref(true)          # may JLEVAL and JLCALL (and /eval and /call) run code? See serve.
+const _display_results = Ref(false)
+const _adhoc = Ref(true)          # may JLEVAL and JLCALL run code? See serve.
 const _atexit_registered = Ref(false)
 const commsfolder = Ref("")
 
@@ -27,7 +31,7 @@ const commsfolder = Ref("")
 
 The folder holding the port file: `ENV["CALLFROMCALC_COMMS_DIR"]` if set, else
 `@CallFromCalc` in the temp folder on Windows and macOS, and `~/.cache/CallFromCalc` on Linux
-(which a Flatpak LibreOffice can see, unlike /tmp). `CallFromCalc.install()` writes it into the add-in's
+(which a Flatpak LibreOffice can see, unlike /tmp). `CallFromCalc.installme()` writes it into the add-in's
 settings; without them, the add-in uses the same rule.
 """
 function comms_folder()
@@ -40,10 +44,74 @@ comms_folder(folder::AbstractString) = (commsfolder[] = String(folder))
 
 portfile() = joinpath(comms_folder(), "Port.txt")
 
+"""
+    last_question
+
+The last call from Calc, as an expression that repeats it: the text given to `JLEVAL`, or
+`f(args_from_calc...)`. [`answer_again`](@ref) evaluates it. Asynchronous calls are not recorded.
+"""
 last_question = ""
+
+"""
+    last_answer
+
+What the last call from Calc returned, before conversion for the worksheet; if it failed, the
+error message sent to the cell. Asynchronous calls are not recorded.
+"""
 last_answer = nothing
+
+"""
+    args_from_calc
+
+The arguments of the last call from Calc, as the function received them: handles replaced by
+their objects, and values converted to the argument types of a function exposed with
+[`@calc`](@ref) or [`expose_to_calc`](@ref). Asynchronous calls are not recorded.
+"""
 args_from_calc = Any[]
-const _last_error = Ref("No error in this Julia session yet.")
+
+const _NO_ERROR = "No error in this Julia session yet."
+const _last_error = Ref(_NO_ERROR)
+
+# The precompile workload runs a server, and what it leaves in the variables above is saved in
+# the package image. __init__ calls this, so that each Julia starts afresh.
+function _reset_server_state!()
+    _server[] = nothing
+    _port[] = 0
+    session_token[] = server_token[] = ""
+    _display_results[] = false
+    _adhoc[] = true
+    _atexit_registered[] = false
+    commsfolder[] = ""
+    _sweep_requested[] = false
+    _last_error[] = _NO_ERROR
+    _record_call("", Any[])
+    global last_answer = nothing
+end
+
+function _record_call(question::String, args)
+    global last_question = question
+    global args_from_calc = args
+    nothing
+end
+
+"""
+    display_results(switch::Bool)
+    display_results()
+
+Turn on or off the echoing of each call from Calc and its result in the REPL, or say whether it
+is on. `serve()` turns it on.
+"""
+display_results(switch::Bool) = (_display_results[] = switch; nothing)
+display_results() = _display_results[]
+
+"""
+    answer_again()
+
+Evaluate [`last_question`](@ref) again, in `Main`, for debugging a call from Calc without
+repeating it there. You can put `@enter` or other debugging tools in front of it. `Main` needs
+`using CallFromCalc`, for [`args_from_calc`](@ref).
+"""
+answer_again() = Main.eval(Meta.parseall(last_question))
 
 function encode_result(x)
     try
@@ -54,42 +122,54 @@ function encode_result(x)
 end
 
 function _show_question(q)
-    _show_results[] || return
+    _display_results[] || return
     printstyled("question> ", color=:green)
     println(q)
 end
 
 function _show_answer(a)
-    _show_results[] || return
+    _display_results[] || return
     printstyled("answer> ", color=:green)
     try
         display(a)
-    catch
+    catch e
+        printstyled("(could not display result of type $(typeof(a)): $(sprint(showerror, e)))\n", color=:red)
     end
     println()
 end
 
 """
-    _answer(question, compute)
+    _answer(prepare, question, args; async)
 
-Run `compute()`, recording `question` (as the REPL could repeat it) and the answer in
-`last_question` and `last_answer`, and return the encoded reply. An error is printed in full
-in the REPL, kept for `=JLERROR()`, and returned as a one-line failure.
+Answer a call and return the encoded reply. `prepare()` returns the question (as the REPL could
+repeat it), the arguments it refers to as `args_from_calc`, and a function that computes the
+answer. `question` and `args` describe the call if `prepare` itself fails.
+
+An error is printed in full in the REPL, kept for `=JLERROR()`, and returned as a one-line
+failure. Unless `async`, the call is recorded in `last_question`, `args_from_calc` and
+`last_answer`; nothing is read back from them, as another call may have replaced them.
 """
-function _answer(question::AbstractString, compute)
-    global last_question = String(question)
-    _show_question(question)
-    global last_answer = try
+function _answer(prepare, question::String, args; async::Bool)
+    prepared = false
+    answer = try
+        question, args, compute = prepare()
+        prepared = true
+        async || _record_call(question, args)
+        _show_question(question)
         compute()
     catch e
         bt = catch_backtrace()
+        async || prepared || _record_call(question, args)
         _last_error[] = string(question, "\n\n", SheetBridgeCore.full_error(e, bt))
         printstyled("Error in: ", color=:red)
-        println(question, "  (arguments in CallFromCalc.args_from_calc)")
-        return encode_failure(friendly_error(e; backtrace=bt))
+        println(question, async ? "  (an asynchronous call)" : "  (answer_again() repeats it)")
+        message = friendly_error(e; backtrace=bt)
+        async || (global last_answer = message)
+        return encode_failure(message)
     end
-    _show_answer(last_answer)
-    Base.invokelatest(encode_result, last_answer)
+    async || (global last_answer = answer)
+    _show_answer(answer)
+    Base.invokelatest(encode_result, answer)
 end
 
 # The reply when `serve(adhoc=false)` has turned ad hoc calls off, or nothing if they are on.
@@ -106,49 +186,51 @@ function _call(fn_name::AbstractString, args)
     broadcasting ? Base.invokelatest(broadcast, f, args...) : Base.invokelatest(f, args...)
 end
 
-"`/eval`: evaluate `expression` in `Main`."
-srv_eval_inner(expression::String)::Vector{UInt8} =
-    @something _adhoc_refusal("/eval") _answer(expression, () -> _eval(expression))
-
-"`/call`: call a function by name (`S name`, `u32 n`, n values)."
-function srv_call_inner(body::AbstractVector{UInt8})::Vector{UInt8}
-    refusal = _adhoc_refusal("/call")
-    refusal === nothing || return refusal
-    fn, args = try
-        decode_call(body)
-    catch e
-        return encode_failure(friendly_error(e))
-    end
-    global args_from_calc = args
-    _answer("$fn(args_from_calc...)", () -> _call(fn, args))
+# The Julia expression that repeats a JLCALL. An expression such as "x -> 2x" needs brackets.
+function _call_question(fn_name::AbstractString)
+    dot = endswith(fn_name, ".") ? "." : ""
+    fn = isempty(dot) ? fn_name : chop(fn_name)
+    occursin(r"^[\p{L}_][\p{L}\p{N}_!.]*$", fn) || (fn = "($fn)")
+    "$fn$dot(args_from_calc...)"
 end
 
 _resolve(args) = Any[resolve_handles(HANDLES, a) for a in args]
+
+_answer_call(fn::String, args; async) = _answer(_call_question(fn), args; async) do
+    xs = _resolve(args)
+    _call_question(fn), xs, () -> _call(fn, xs)
+end
 
 # A function exposed with handle=true returns its result's handle, remembered by the call (the
 # request body, which holds the function and its arguments, and the null date) so that
 # recalculating with the same arguments returns the same handle. The arguments are looked up
 # first even then: that marks handles they refer to as in use (see sweep_begin!).
-function _call_named(name::AbstractString, args, body::AbstractVector{UInt8})
-    e = exposed_entry(REGISTRY, name)
-    xs = _resolve(args)
-    e.handle || return call_exposed(REGISTRY, name, xs)
-    key = (lowercase(e.name), REGISTRY.version, _nulldate[], sha256(body))
-    h = memo_handle(HANDLES, key)
-    h === nothing || return h
-    store_handle!(HANDLES, call_exposed(REGISTRY, name, xs); key)
-end
+_answer_named(name::AbstractString, args, body::AbstractVector{UInt8}; async) =
+    _answer("$name(args_from_calc...)", args; async) do
+        e, version = entry_and_version(REGISTRY, name)
+        xs, broadcasting = prepare_call(REGISTRY, e, _resolve(args))
+        function compute()
+            e.handle || return call_prepared(e, xs, broadcasting)
+            key = _memo_key(e, version, body)
+            h = memo_handle(HANDLES, key)
+            h === nothing || return h
+            store_handle!(HANDLES, call_prepared(e, xs, broadcasting); key)
+        end
+        string(repl_name(e.f), broadcasting ? "." : "", "(args_from_calc...)"), xs, compute
+    end
+
+_memo_key(e::Exposed, version::Int, body) = (lowercase(e.name), version, _nulldate[], sha256(body))
 
 # During a sweep the add-in sends `/touch` for each call of an asynchronous handle function
 # that Calc recalculates, before it starts (or reuses) the computation. The answer may come
 # from the add-in's cache, or Julia may see the request only after the sweep has ended, so
 # without this the handle the cell shows could be freed. Marks the handle the same call made
-# (by its memo key, as _call_named) and the handles in its arguments; computes nothing.
+# (by its memo key, as _answer_named) and the handles in its arguments; computes nothing.
 function _touch_named(name::AbstractString, args, body::AbstractVector{UInt8})
-    e = exposed_entry(REGISTRY, name)
+    e, version = entry_and_version(REGISTRY, name)
     e.handle || return nothing
     try _resolve(args) catch end   # a freed argument handle: the real call will say so
-    memo_handle(HANDLES, (lowercase(e.name), REGISTRY.version, _nulldate[], sha256(body)))
+    memo_handle(HANDLES, _memo_key(e, version, body))
     nothing
 end
 
@@ -167,7 +249,7 @@ end
 visible arguments (a trailing varargs sequence flattened). The method decides what to do, so
 the native add-in never needs to know what a function means.
 """
-function srv_invoke_inner(body::AbstractVector{UInt8})::Vector{UInt8}
+function srv_invoke_inner(body::AbstractVector{UInt8}, async::Bool=false)::Vector{UInt8}
     method, args = try
         decode_call(body)
     catch e
@@ -177,27 +259,24 @@ function srv_invoke_inner(body::AbstractVector{UInt8})::Vector{UInt8}
         refusal = _adhoc_refusal(uppercase(method))
         refusal === nothing || return refusal
     end
-    global args_from_calc = args[2:end]
     if method == "jlEval"
         expr = _string_arg(args, "JLEVAL", "an expression")
         expr isa String || return expr
-        global args_from_calc = Any[]
-        return _answer(expr, () -> _eval(expr))
+        return _answer(() -> (expr, Any[], () -> _eval(expr)), expr, Any[]; async)
     elseif method == "jlCall"
         fn = _string_arg(args, "JLCALL", "a function name")
         fn isa String || return fn
-        return _answer("$fn(args_from_calc...)", () -> _call(fn, _resolve(args_from_calc)))
+        return _answer_call(fn, args[2:end]; async)
     elseif method == "jl"
         name = _string_arg(args, "JL", "the name of an exposed function")
         name isa String || return name
-        return _answer("JL(\"$name\"; args_from_calc...)", () -> _call_named(name, args_from_calc, body))
+        return _answer_named(jl_name(name), args[2:end], body; async)
     elseif method == "jlError"
         return encode_value(_last_error[])
     end
     name = sheet_name_of(method)
     name === nothing && return encode_failure("This version of CallFromCalc doesn't know the worksheet function $method. Are the add-in and the Julia package the same version?")
-    global args_from_calc = args
-    _answer("$name(args_from_calc...)", () -> _call_named(name, args, body))
+    _answer_named(name, args, body; async)
 end
 
 function _string_arg(args, fn, what)
@@ -239,6 +318,14 @@ _body_bytes(b::AbstractVector{UInt8}) = b
 _body_bytes(b) = (d = hasproperty(b, :data) ? getproperty(b, :data) : nothing;
                   d isa AbstractVector{UInt8} ? d : Vector{UInt8}(String(b)))
 
+# The add-in says which package version it was installed from. If this one differs, a failure may
+# be due to that, so the message says so; calls that work are left alone.
+function _add_version_note(reply::Vector{UInt8}, addin::AbstractString)
+    (isempty(addin) || reply[1] != T_FAIL || addin == string(pkgversion(@__MODULE__))) && return reply
+    encode_failure(string(String(reply[6:end]), " (The LibreOffice extension is version ", addin,
+        " but the Julia package is ", pkgversion(@__MODULE__), ": close LibreOffice and run CallFromCalc.installme().)"))
+end
+
 function _handle(req, port)
     rejection = _reject_request(req, port)
     rejection === nothing || return rejection
@@ -249,29 +336,28 @@ function _handle(req, port)
         # age would otherwise hide functions defined by earlier requests.
         if req.target == "/invoke"
             body = _body_bytes(req.body)
-            run() = with_nulldate(() -> Base.invokelatest(srv_invoke_inner, body), nulldate)
             # An asynchronous function (the add-in's worker threads) runs on the default thread
             # pool, so this interactive-pool handler, and the calls Calc makes meanwhile, are
             # not held up by it.
             async = HTTP.header(req, "X-CallFromCalc-Async", "") == "1"
-            return _response(async ? fetch(Threads.@spawn :default run()) : run())
+            run() = with_nulldate(() -> Base.invokelatest(srv_invoke_inner, body, async), nulldate)
+            reply = async ? fetch(Threads.@spawn :default run()) : run()
+            return _response(_add_version_note(reply, HTTP.header(req, "X-CallFromCalc-Version", "")))
         end
         if req.target == "/touch"
             body = _body_bytes(req.body)
             return _response(with_nulldate(() -> Base.invokelatest(srv_touch_inner, body), nulldate))
         end
-        req.target == "/call" && return _response(with_nulldate(() -> Base.invokelatest(srv_call_inner, _body_bytes(req.body)), nulldate))
-        req.target == "/eval" && return _response(with_nulldate(() -> Base.invokelatest(srv_eval_inner, String(req.body)), nulldate))
         if req.target == "/sweep-begin"
             _sweep_requested[] = false
             return _text_response(string(sweep_begin!(HANDLES)))
         elseif req.target == "/sweep-end"
             freed = sweep_end!(HANDLES)
-            _show_results[] && @info "CallFromCalc freed $freed handles; $(handle_count()) remain."
+            _display_results[] && @info "CallFromCalc freed $freed handles; $(handle_count()) remain."
             return _text_response(string(freed))
         elseif req.target == "/sweep-abort"
             sweep_abort!(HANDLES)
-            _show_results[] && @info "CallFromCalc abandoned a sweep: asynchronous calls were still queued."
+            _display_results[] && @info "CallFromCalc abandoned a sweep: the add-in could not recalculate every document."
             return _text_response("0")
         end
         _text_response("Unknown CallFromCalc endpoint $(req.target)"; status=404)
@@ -297,28 +383,32 @@ function warm_up(port::Integer)
 end
 
 """
-    serve(; port=2800, show_results=false, adhoc=true)
+    serve(show_results=true; port=2800, adhoc=true)
 
 Start the server that the CallFromCalc Calc add-in calls, on the first free port from `port`,
 and write the port file. Calling it again restarts the server with new tokens.
-`show_results=true` echoes each expression and its result in the REPL.
+`show_results` is passed to [`display_results`](@ref): each call from Calc and its result are
+echoed in the REPL unless you use `serve(false)`.
 
 `adhoc=false` turns off `JLEVAL` and `JLCALL`, which can run any Julia code, so that Calc can
 call only the functions exposed with `@calc` or `expose_to_calc`. Each call of `serve` sets this
 afresh: `serve()` turns them on again. For a Julia that Calc starts, use
-`CallFromCalc.install(adhoc=false)` (see [`install`](@ref)).
+`CallFromCalc.installme(adhoc=false)` (see [`installme`](@ref)).
 """
-function serve(; port::Integer=2800, show_results::Bool=false, adhoc::Bool=true)
-    stop()
-    _show_results[] = show_results
+function serve(show_results::Bool=true; port::Integer=2800, adhoc::Bool=true)
+    stop_server()
+    display_results(show_results)
     _adhoc[] = adhoc
     session_token[] = bytes2hex(rand(RandomDevice(), UInt8, 16))
     server_token[] = bytes2hex(rand(RandomDevice(), UInt8, 16))
+    # HTTP.jl 2 closes the connection on a request of more than 64 MiB (8 million numbers) unless
+    # told otherwise. HTTP.jl 1 has no limit, nor this option.
+    options = pkgversion(HTTP) >= v"2" ? (; max_body_bytes=0) : (;)
     p = port
     while true
         try
             bound = p
-            _server[] = HTTP.serve!(req -> _handle(req, bound), "127.0.0.1", p; verbose=false)
+            _server[] = HTTP.serve!(req -> _handle(req, bound), "127.0.0.1", p; verbose=false, options...)
             break
         catch
             p += 1
@@ -344,7 +434,7 @@ end
 """
     serve_launched(startup=nothing; adhoc=true)
 
-What Julia started by the add-in runs (see `install`): include `startup` into `Main`, serve
+What Julia started by the add-in runs (see `installme`): include `startup` into `Main`, serve
 (with `adhoc`, as [`serve`](@ref)), and exit when LibreOffice (ENV["CALLFROMCALC_HOST_PID"])
 exits. An error in `startup` is reported (in julia.log in the comms folder) and serving goes
 ahead, so that cells show what is missing.
@@ -357,15 +447,18 @@ function serve_launched(startup=nothing; adhoc::Bool=true)
             @error "CallFromCalc: error in the startup file $startup" exception = (e, catch_backtrace())
         end
     end
-    serve(; adhoc)
-    pid = tryparse(Int, get(ENV, "CALLFROMCALC_HOST_PID", ""))
+    serve(false; adhoc)
+    pid = _host_pid()
     # Say when Julia starts serving and when it exits, whatever the reason (a signal such as
     # SIGTERM also runs atexit hooks), so julia.log shows how a launched Julia ended.
-    _log_line("CallFromCalc: Julia $(getpid()) serving LibreOffice process $(something(pid, "?"))")
+    _log_line("CallFromCalc: Julia $(getpid()) serving LibreOffice process $(pid == 0 ? "?" : pid)")
     atexit(code -> _log_line("CallFromCalc: Julia $(getpid()) exiting with code $code"))
-    pid === nothing || errormonitor(@async _watch_host(pid))
+    pid == 0 || errormonitor(@async _watch_host(pid))
     wait(Condition())   # serve until the watchdog exits
 end
+
+# The process id of the LibreOffice that started this Julia, or 0 if you started it yourself.
+_host_pid() = something(tryparse(Int, get(ENV, "CALLFROMCALC_HOST_PID", "")), 0)
 
 # A timestamped line on stderr (julia.log for a launched Julia), written at once.
 function _log_line(msg)
@@ -383,7 +476,7 @@ function _watch_host(pid::Integer)
     end
     @info "LibreOffice (process $pid) has exited: stopping."
     flush(stderr)
-    stop()
+    stop_server()
     exit(0)
 end
 
@@ -417,11 +510,22 @@ function _remove_portfile()
 end
 
 """
-    CallFromCalc.stop()
+    server_status()
 
-Stop the server, if running, and delete the port file.
+A `NamedTuple` `(running, pid, port, display_results)` describing this Julia session's server.
+`pid` is the process id of the LibreOffice that started this Julia, or 0 if you started Julia
+yourself; `port` is 0 if the server isn't running. See also [`CallFromCalc.status`](@ref), which reports
+on the LibreOffice extension too.
 """
-function stop()
+server_status() = (running=_server[] !== nothing, pid=_host_pid(), port=_port[], display_results=display_results())
+
+"""
+    stop_server()
+
+Stop the server that [`serve`](@ref) started, if running, and delete the port file. Julia itself
+keeps running.
+"""
+function stop_server()
     _server[] === nothing && return nothing
     try
         close(_server[])

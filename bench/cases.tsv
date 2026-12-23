@@ -1,0 +1,21 @@
+# Benchmark formulas, read by calc.jl and excel.ps1 so that both time the same things.
+# Tab-separated: name, group, rows, columns, how, runs, Calc formula, Excel formula.
+# how: "array" enters one formula for the whole range; "cells" enters one in each row, with {k} its number.
+# Sheet Data holds: A numbers and B mixed values (100,000 each), C text (100,000), D numbers (1,000,000).
+# The first groups follow the tests in CallFromExcel.jl (its CHANGELOG.md and vba/CallFromExcel-Compare.xlsm).
+own: copy 100k numbers	own	100000	1	array	5	=$Data.A1:A100000	=Data!A1:A100000
+own: copy 1M numbers	own	1000000	1	array	5	=$Data.D1:D1000000	=Data!D1:D1000000
+own: copy 100k mixed	own	100000	1	array	5	=$Data.B1:B100000	=Data!B1:B100000
+5,000 cells of 1+k	latency	5000	1	cells	5	=JLEVAL("1+{k}")	=JuliaEval("1+{k}")
+sum, 100k numbers in	to	1	1	array	5	=JLCALL("sum";$Data.A1:A100000)	=JuliaCall("sum",Data!A1:A100000)
+length, 100k mixed in	to	1	1	array	5	=JLCALL("length";$Data.B1:B100000)	=JuliaCall("length",Data!B1:B100000)
+1:100000 out	from	100000	1	array	5	=JLEVAL("1:100000")	=JuliaEval("1:100000")
+(1:100000).*pi out	from	100000	1	array	5	=JLEVAL("(1:100000).*pi")	=JuliaEval("(1:100000).*pi")
+100k strings out	from	100000	1	array	5	=JLEVAL("bench_text(100000)")	=JuliaEval("bench_text(100000)")
+100k mixed out	from	100000	1	array	5	=JLEVAL("[isodd(i) ? i*pi : string(i) for i in 1:100000]")	=JuliaEval("[isodd(i) ? i*pi : string(i) for i in 1:100000]")
+identity, 100k numbers	both	100000	1	array	5	=JLCALL("identity";$Data.A1:A100000)	=JuliaCall("identity",Data!A1:A100000)
+identity, 100k strings	both	100000	1	array	5	=JLCALL("identity";$Data.C1:C100000)	=JuliaCall("identity",Data!C1:C100000)
+identity, 100k mixed	both	100000	1	array	5	=JLCALL("identity";$Data.B1:B100000)	=JuliaCall("identity",Data!B1:B100000)
+sort, 1M numbers	both	1000000	1	array	5	=JLCALL("sort";$Data.D1:D1000000)	=JuliaCall("sort",Data!D1:D1000000)
+2,000 handles made	handles	2000	1	cells	5	=JL.BENCH_MODEL({k})	=JuliaCallHandle("bench_model",{k})
+DataFrame, 5000 x 1024 out	big	5001	1024	array	2	=JLEVAL("DataFrame(rand(Float64,(5000,1024)),:auto)")	=JuliaEval("DataFrame(rand(Float64,(5000,1024)),:auto)")

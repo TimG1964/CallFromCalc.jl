@@ -16,7 +16,7 @@ using .SheetBridgeCore: SheetBridgeCore, SheetHost, Registry, Exposed, expose!, 
                         call_exposed, exposed_entry, methods_before, methods_now, def_signature,
                         expose_defined!, HandleStore, handle_label, store_handle!, memo_handle,
                         resolve_handles, sweep_wanted, sweep_begin!, sweep_end!, sweep_abort!, handle_count,
-                        handle_list
+                        handle_list, entry_and_version, prepare_call, call_prepared, repl_name
 
 struct CalcHost <: SheetHost end
 
@@ -74,6 +74,15 @@ const BUILTIN_FUNCTIONS = ("JLEVAL", "JLCALL", "JL", "JLERROR")
 SheetBridgeCore.default_sheet_name(::CalcHost, julia_name::AbstractString) = "JL." * julia_name
 SheetBridgeCore.description_limit(::CalcHost) = 2000
 
+# The exposed function that =JL(name; ...) means: the one called `name` or, if there is none, the
+# one with the default prefix, so that JL("f") finds JL.f. `name` itself if there is neither, for
+# the error message.
+function jl_name(name::AbstractString)
+    haskey(REGISTRY, name) && return name
+    prefixed = SheetBridgeCore.default_sheet_name(REGISTRY.host, name)
+    haskey(REGISTRY, prefixed) ? prefixed : name
+end
+
 # Calc's rules for a function name: a letter or _ first, then letters, digits, _ and . (checked
 # with dotted names in Phase 0). Like Excel, Calc reads A1-style names as cell references.
 const CALC_NAME = r"^[\p{L}_][\p{L}\p{N}_.]*$"
@@ -96,14 +105,17 @@ function SheetBridgeCore.check_sheet_name(::CalcHost, name::String, is_default::
     end
 end
 
+const MAX_DAYS = 1e7    # numbers beyond this (about 27,000 years; also NaN) are not dates
+
 # Calc-specific conversions, after SheetBridgeCore's generic ones: numbers to dates (counted
 # from the document's null date), and Calc's empty cells inside ranges (which arrive as "") to
 # missing or nothing where the argument allows them.
 function SheetBridgeCore.coerce_value(::CalcHost, @nospecialize(T), x)
     if x isa Float64 && !(Float64 <: T)
+        abs(x) <= MAX_DAYS || return x
         Date <: T && isinteger(x) && return _nulldate[] + Day(Int(x))
         DateTime <: T && return DateTime(_nulldate[]) + Millisecond(round(Int, x * 86_400_000))
-    elseif x == ""
+    elseif x isa AbstractString && isempty(x)
         Missing <: T && return missing
         Nothing <: T && return nothing
     end
@@ -118,7 +130,7 @@ end
 Make the Julia function `f` (or the one `fn_name` names, evaluated in `Main`) callable from
 Calc as a worksheet function, by default named `JL.<its name>`:
 
-- at once, as `=JL("JL.f"; args...)`;
+- at once, as `=JL("f"; args...)` or `=JL("JL.f"; args...)`;
 - as `=JL.F(args...)` after `CallFromCalc.register_functions()` and a LibreOffice restart.
 
 Returns a sentence saying which method the Calc function follows: its argument names and

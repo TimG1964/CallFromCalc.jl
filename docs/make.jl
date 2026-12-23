@@ -46,6 +46,7 @@ makedocs(;
         "Debugging" => "debugging.md",
         "Performance" => "performance.md",
         "How CallFromCalc works" => "how_it_works.md",
+        "Differences from CallFromExcel" => "differences.md",
         "Julia API" => "api.md",
     ],
     # The worksheet functions are documented in these pages; only the Julia API page uses

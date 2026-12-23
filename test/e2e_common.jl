@@ -52,3 +52,30 @@ function ci_note(title, text)
         println("::notice title=$title::$esc")
     end
 end
+
+"""
+    run_macro(lo, profile, file; limit=600)
+
+Have a headless LibreOffice run `Main` of the Basic code in `file` (with e2e_helpers.bas), and
+return the `key=value` lines it reported, as a Dict. The macro goes into the profile's own
+Standard library, which LibreOffice trusts, so this must be a test profile.
+"""
+function run_macro(lo, profile, file; limit=600)
+    basic = read(joinpath(@__DIR__, "e2e_helpers.bas"), String) * read(file, String)
+    esc = replace(basic, '&' => "&amp;", '<' => "&lt;", '>' => "&gt;", '"' => "&quot;")
+    write(joinpath(profile, "user", "basic", "Standard", "Module1.xba"), """
+    <?xml version="1.0" encoding="UTF-8"?>
+    <!DOCTYPE script:module PUBLIC "-//OpenOffice.org//DTD OfficeDocument 1.0//EN" "module.dtd">
+    <script:module xmlns:script="http://openoffice.org/2000/script" script:name="Module1" script:language="StarBasic">$esc</script:module>
+    """)
+    out = tempname()
+    url = CallFromCalc._file_url(profile)
+    t0 = time()
+    p = withenv("CALLFROMCALC_E2E_OUT" => out) do
+        run_limited(`$(lo.soffice) -env:UserInstallation=$url --headless --norestore macro:///Standard.Module1.Main`, limit)
+    end
+    println("LibreOffice ran the macro in $(round(time() - t0; digits=1)) s (exit code $(p.exitcode))")
+    result = isfile(out) ? read(out, String) : ""
+    println("--- macro result\n", result, "---")
+    Dict(String(strip(k)) => String(strip(v)) for (k, v) in (split(l, '='; limit=2) for l in eachline(IOBuffer(result)) if occursin('=', l)))
+end

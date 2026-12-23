@@ -39,27 +39,32 @@ end
     Registry(host)
 
 The functions exposed to one host's sheets. `version` counts changes, so a host can tell when
-to register its functions again.
+to register its functions again. Hosts may call functions on several threads while another call
+exposes one, so `lock` guards the other fields.
 """
 mutable struct Registry{H<:SheetHost}
     host::H
     entries::Dict{String,Exposed}   # lowercase(name) => entry
     version::Int
+    lock::ReentrantLock
 end
-Registry(host::SheetHost) = Registry(host, Dict{String,Exposed}(), 0)
+Registry(host::SheetHost) = Registry(host, Dict{String,Exposed}(), 0, ReentrantLock())
 
-Base.isempty(r::Registry) = isempty(r.entries)
-Base.length(r::Registry) = length(r.entries)
-Base.empty!(r::Registry) = (empty!(r.entries); r.version += 1; r)
+Base.isempty(r::Registry) = length(r) == 0
+Base.length(r::Registry) = @lock r.lock length(r.entries)
+Base.haskey(r::Registry, name::AbstractString) = @lock r.lock haskey(r.entries, lowercase(name))
+Base.empty!(r::Registry) = @lock r.lock (empty!(r.entries); r.version += 1; r)
 
 "The exposed functions, sorted by sheet name."
-exposed_list(r::Registry) = sort!(collect(values(r.entries)); by=e -> lowercase(e.name))
+exposed_list(r::Registry) = sort!(@lock(r.lock, collect(values(r.entries))); by=e -> lowercase(e.name))
 
-function exposed_entry(r::Registry, name::AbstractString)
-    e = get(r.entries, lowercase(name), nothing)
+"The function exposed as `name` and the registry's version, read together."
+function entry_and_version(r::Registry, name::AbstractString)
+    e, version = @lock r.lock (get(r.entries, lowercase(name), nothing), r.version)
     e === nothing && throw(ArgumentError("`$name` isn't exposed in this Julia session. Run the code that exposes it (with @calc or expose_to_calc) again."))
-    e
+    e, version
 end
+exposed_entry(r::Registry, name::AbstractString) = first(entry_and_version(r, name))
 
 """
     expose!(r, f::Function; name=nothing, nargs=nothing, method=nothing, description="",
@@ -90,7 +95,7 @@ function expose_chosen!(r::Registry, f, julia_name, nargs, method; kwargs...)
         follows *= ", chosen from $nchoices methods"
         @info "$follows of $julia_name. Choose another with `method=which($julia_name, (types...))` or `nargs=`."
     end
-    e = r.entries[lowercase(name)]
+    e = exposed_entry(r, name)
     any(e.bcast) && (follows *= "; broadcasts " * join(e.argnames[e.bcast], ", "))
     follows
 end
@@ -103,10 +108,7 @@ function expose_method!(r::Registry, f, julia_name::String, m::Method, nrequired
     argnames = [isempty(string(a)) || startswith(string(a), "#") ? "arg$k" : string(a)
                 for (k, a) in enumerate(Base.method_argnames(m)[2:end])]
     sheet_name = name === nothing ? default_sheet_name(r.host, julia_name) : String(name)
-    # Re-exposing under the same name replaces the entry; check_sheet_name rejects names that
-    # differ from an existing one only in case.
-    existing = [e.name for e in values(r.entries) if e.name != sheet_name]
-    check_sheet_name(r.host, sheet_name, name === nothing, existing)
+    check_new_name(r, sheet_name, name === nothing)   # before the work below; and again when adding
 
     types = declared_types(m)
     bcast = if broadcast === false
@@ -145,10 +147,21 @@ function expose_method!(r::Registry, f, julia_name::String, m::Method, nrequired
         end
         _fit(d, limit), String(full)
     end
-    r.entries[lowercase(sheet_name)] = Exposed(f, julia_name, sheet_name, m, _fit(desc, limit), fulldesc,
+    e = Exposed(f, julia_name, sheet_name, m, _fit(desc, limit), fulldesc,
         argnames, first.(argdescs), last.(argdescs), nrequired, bcast, types, handle, volatile, async)
-    r.version += 1
+    @lock r.lock begin
+        check_new_name(r, sheet_name, name === nothing)
+        r.entries[lowercase(sheet_name)] = e
+        r.version += 1
+    end
     sheet_name
+end
+
+# Exposing a function under a name already used replaces the entry; check_sheet_name rejects
+# names that differ from an existing one only in case.
+function check_new_name(r::Registry, name::String, is_default::Bool)
+    existing = [e.name for e in exposed_list(r) if e.name != name]
+    check_sheet_name(r.host, name, is_default, existing)
 end
 
 # The method a sheet function follows: `method` if given; else, among the non-varargs methods
@@ -211,10 +224,12 @@ function nrequired_args(f, m::Method)
     nrequired
 end
 
-# The declared type of each of m's arguments (a type parameter's bound; Any for varargs).
+# The declared type of each of m's arguments (Any for varargs). Each is a complete type: an
+# argument declared `v::Vector{T}` in a method with `where T<:Real` gives `Vector{T} where T<:Real`,
+# and one declared `x::T` gives `Real`.
 function declared_types(m::Method)
     sig = Base.unwrap_unionall(m.sig)
-    Any[T isa TypeVar ? T.ub : T isa Core.TypeofVararg ? Any : T for T in sig.parameters[2:end]]
+    Any[T isa Core.TypeofVararg ? Any : Base.rewrap_unionall(T, m.sig) for T in sig.parameters[2:end]]
 end
 
 # ------------------------------------------------------------- macro support
@@ -270,15 +285,30 @@ method's declared types, and ranges given to broadcasting arguments are broadcas
 """
 function call_exposed(r::Registry, name::AbstractString, args::AbstractVector)
     e = exposed_entry(r, name)
-    xs = prepare_args(r, e, args)
-    ks = [k for k in eachindex(xs) if k <= length(e.bcast) && e.bcast[k] && xs[k] isa AbstractArray]
-    isempty(ks) && return Base.invokelatest(e.f, xs...)
-    check_shapes(e.name, e.argnames, xs, ks)
-    ys = Any[k in ks ? x : Ref(x) for (k, x) in enumerate(xs)]
-    check_broadcast_result(e.name, Base.invokelatest(broadcast, e.f, ys...))
+    call_prepared(e, prepare_call(r, e, args)...)
 end
 
-"The arguments as the exposed function receives them (without broadcasting)."
+"""
+    prepare_call(r, e, args)
+
+`(xs, broadcasting)`: what to pass to `e.f` for the arguments a sheet passed, and whether to
+call it as `e.f.(xs...)` rather than `e.f(xs...)`. When broadcasting, arguments to pass whole
+are wrapped in a `Ref`, so the REPL can repeat the call just like that.
+"""
+function prepare_call(r::Registry, e::Exposed, args::AbstractVector)
+    xs = prepare_args(r, e, args)
+    ks = [k for k in eachindex(xs) if k <= length(e.bcast) && e.bcast[k] && xs[k] isa AbstractArray]
+    isempty(ks) && return xs, false
+    check_shapes(e.name, e.argnames, xs, ks)
+    Any[k in ks ? x : Ref(x) for (k, x) in enumerate(xs)], true
+end
+
+"Call `e.f` with what `prepare_call` returned."
+call_prepared(e::Exposed, xs, broadcasting::Bool) =
+    broadcasting ? check_broadcast_result(e.name, Base.invokelatest(broadcast, e.f, xs...)) :
+                   Base.invokelatest(e.f, xs...)
+
+# The arguments as the exposed function receives them (without broadcasting).
 function prepare_args(r::Registry, e::Exposed, args::AbstractVector)
     n = length(args)
     while n > e.nrequired && args[n] === nothing

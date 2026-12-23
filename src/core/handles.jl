@@ -42,6 +42,7 @@ mutable struct HandleStore
     session::String
     generation::Int
     sweeping::Bool
+    sweep_started::Float64       # time() at the last sweep_begin!
     after_last_sweep::Int        # how many handles the last sweep left
     threshold::Int               # want a sweep when there are this many, and twice after_last_sweep
     lock::ReentrantLock
@@ -55,7 +56,7 @@ A store of objects referred to by handle text. A sweep is wanted once there are 
 """
 HandleStore(; threshold::Integer=1000) =
     HandleStore(Dict{Int,Any}(), Dict{Int,String}(), Dict{Int,Int}(), Dict{Any,Int}(), Dict{Int,Any}(),
-                0, randstring(RandomDevice(), 4), 0, false, 0, threshold, ReentrantLock())
+                0, randstring(RandomDevice(), 4), 0, false, 0.0, 0, threshold, ReentrantLock())
 
 """
     store_handle!(s, x; key=nothing)
@@ -186,9 +187,18 @@ function handle_clear!(s::HandleStore)
     end
 end
 
-"Whether enough handles have accumulated since the last sweep for another to be worthwhile."
-sweep_wanted(s::HandleStore) = @lock s.lock !s.sweeping &&
-    length(s.objects) >= max(s.threshold, 2 * s.after_last_sweep, 1)
+const SWEEP_TIMEOUT = 600.0   # seconds
+
+"""
+    sweep_wanted(s)
+
+Whether enough handles have accumulated since the last sweep for another to be worthwhile. Not
+during a sweep, unless it began so long ago that the host must have lost track of it.
+"""
+sweep_wanted(s::HandleStore) = @lock s.lock begin
+    (!s.sweeping || time() - s.sweep_started > SWEEP_TIMEOUT) &&
+        length(s.objects) >= max(s.threshold, 2 * s.after_last_sweep, 1)
+end
 
 """
     sweep_begin!(s)
@@ -199,6 +209,7 @@ formula that could ask for a handle recalculate, and calls `sweep_end!`.
 sweep_begin!(s::HandleStore) = @lock s.lock begin
     s.generation += 1
     s.sweeping = true
+    s.sweep_started = time()
     s.generation
 end
 

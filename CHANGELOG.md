@@ -5,6 +5,43 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+After updating, close LibreOffice and run `CallFromCalc.installme()` (the new name of `install`), with the same options as before, so that the extension and the package are the same version.
+
+### Added
+
+- `answer_again()` repeats the last call from Calc, for debugging. `display_results()` turns the echoing of calls in the REPL on or off, and `server_status()` describes the server. They match CallFromExcel.jl's.
+- `last_question`, `last_answer` and `args_from_calc` are exported.
+- If the extension and the Julia package are different versions, the message for a call that fails says so.
+- A page of the documentation on the differences from CallFromExcel.jl, and benchmarks in `bench/`.
+- `JL` accepts a function's name without the `JL.` prefix: `=JL("birthday"; 23)` calls `JL.birthday`, unless a function is exposed as exactly `birthday`. `=JL("JL.birthday"; 23)` still works.
+- A TagBot workflow, to tag versions and make GitHub releases once the package is registered.
+
+### Changed
+
+- The names that spreadsheets store (`ORG.CALLFROMCALC.CALLFROMCALC.*`) and the extension's identifiers are now fixed, rather than provisional until 1.0.
+- **Renamed to match CallFromExcel.jl**, without keeping the old names:
+  - `CallFromCalc.install` is now `CallFromCalc.installme`;
+  - `CallFromCalc.stop` is now `stop_server`, and is exported;
+  - `serve(show_results=true)` is now `serve()` or `serve(true)`. Echoing calls in the REPL is on by default; `serve(false)` turns it off.
+- `last_question` is an expression that repeats the call, also for your own worksheet functions; `args_from_calc` holds the arguments as the function received them; and after an error `last_answer` is the message sent to the cell. Asynchronous calls are no longer recorded.
+- `register_functions()` keeps the `startup`, `launch` and `adhoc` settings last installed, unless you give new ones.
+- Tables such as a `DataFrame` are encoded about 8 times faster.
+- Julia started by Calc has threads for asynchronous functions on Julia 1.10 and 1.11 too (`--threads=auto,1`).
+- The server's `/eval` and `/call` endpoints, which only the tests used, are gone.
+- The compiled add-in has changed.
+
+### Fixed
+
+- **A cell could show another cell's result**, or a wrong error, when an asynchronous function ran at the same time as other calls.
+- `register_functions()` without options dropped the startup file and turned `JLEVAL` and `JLCALL` back on after `adhoc=false`.
+- A call passing more than about 8 million numbers (64 MiB) to Julia failed with HTTP.jl 2, saying that the connection to Julia failed.
+- `Port.txt` was left behind when a Julia session that had served Calc exited.
+- Cells holding the same asynchronous call computed it once for each cell, one after another. They now share one computation.
+- Arguments: a single cell given to an argument such as `v::AbstractVector{T} where T<:Real`, and numbers for `x::T, v::Vector{T} where T<:Integer`, are converted. A number too large for the declared type gives a `MethodError`, as documented, not an `InexactError`.
+- Exposing a function while other calls run is safe.
+- Handle sweeps: documents after the first 64 are recalculated too, so the handles they show are no longer freed; and a sweep that fails no longer stops later ones.
+- The add-in reports running out of memory in the cell, rather than crashing LibreOffice.
+
 ## [0.0.4] - 2026-12-21
 
 The fourth pre-release. Not yet registered: install with

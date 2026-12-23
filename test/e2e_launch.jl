@@ -7,22 +7,23 @@
 # Julia and have no stored results, so LibreOffice computes them while loading. No Julia is
 # running, so the first call starts one. Checks the CSV, then that the Julia stops once
 # LibreOffice has exited and says why in julia.log. Then does it again, installed with
-# adhoc=false: JLEVAL must be refused, and the exposed function must still work. Not part of
+# adhoc=false and then registered again without saying so (register_functions keeps the
+# settings): JLEVAL must be refused, and the exposed function must still work. Not part of
 # Pkg.test: it needs LibreOffice and installs into the profile it is given.
 
 using CallFromCalc, Test
-using CallFromCalc: find_libreoffice, install, uninstall, comms_folder
+using CallFromCalc: find_libreoffice, installme, uninstall, comms_folder
 
 profile = abspath(ARGS[1])
 work = mktempdir()
 comms = joinpath(work, "comms")
-ENV["CALLFROMCALC_COMMS_DIR"] = comms          # where install() tells the add-in to look
+ENV["CALLFROMCALC_COMMS_DIR"] = comms          # where installme() tells the add-in to look
 mkpath(comms)
 
 startup = joinpath(work, "functions.jl")
 write(startup, "using CallFromCalc\n@calc twice(x::Float64) = 2x\n")
 include(startup)
-install(; profile, startup)
+installme(; profile, startup)
 
 include(joinpath(@__DIR__, "e2e_common.jl"))
 ods = joinpath(work, "launch.ods")
@@ -57,16 +58,17 @@ showlog() = isfile(log) ? println("--- julia.log\n", read(log, String), "---") :
 end
 showlog()
 
-install(; profile, startup, adhoc=false)
+installme(; profile, startup, adhoc=false)
+register_functions(; profile)                 # keeps startup and adhoc=false
 ods = joinpath(work, "adhoc.ods")
-write_ods(ods, [FORTY_TWO; addin_formula("jlError", "")])
+write_ods(ods, [FORTY_TWO; addin_formula("jl", "&quot;twice&quot;;21"); addin_formula("jlError", "")])
 run_limited(`$(lo.soffice) -env:UserInstallation=$url --headless --convert-to csv --outdir $work $ods`, 300)
 csv = joinpath(work, "adhoc.csv")
-@testset "JLEVAL turned off with install(adhoc=false)" begin
+@testset "JLEVAL turned off with installme(adhoc=false), and kept by register_functions" begin
     @test isfile(csv)
     vals = isfile(csv) ? strip.(readlines(csv)) : String[]
     println("CSV: ", vals)
-    @test length(vals) == 3 && occursin("JLEVAL is turned off", vals[1]) && vals[2] == "42"
+    @test length(vals) == 4 && occursin("JLEVAL is turned off", vals[1]) && vals[2] == vals[3] == "42"
     @test last(vals) == "No error in this Julia session yet."
 end
 uninstall(; profile)

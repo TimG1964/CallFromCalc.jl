@@ -22,7 +22,7 @@ end
             commsfolder[] = mktempdir()
             try
                 expose_to_calc(_precompile_double; name="JL.precompile_double", broadcast=true)
-                serve(port=rand(30000:40000))
+                serve(false; port=rand(30000:40000))
                 p = _port[]
                 nd = "X-CallFromCalc-NullDate: 1899-12-30\r\n"
                 _raw_request(p, "/invoke", encode_call("jfJL_1precompile_0double", 21.0); headers=nd)
@@ -35,7 +35,7 @@ end
                 rdb_bytes([addin_interface()])
             catch
             finally
-                stop()
+                stop_server()
                 empty!(REGISTRY)
                 commsfolder[] = old
             end
