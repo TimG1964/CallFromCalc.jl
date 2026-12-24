@@ -42,7 +42,7 @@ CallFromCalc is independent of [CallFromExcel.jl](https://github.com/PGS62/CallF
 
 CallFromCalc is released under the MIT licence; see [LICENSE](LICENSE), which also carries CallFromExcel.jl's licence notice.
 
-> **Status: pre-release (0.0.x).** The names that spreadsheets store for CallFromCalc's functions, and the extension's identifiers, are now fixed, so later versions will still open spreadsheets you save now. The Julia functions and their options may still change before 1.0.
+> **Status: early release (0.1.x).** The names that spreadsheets store for CallFromCalc's functions, and the extension's identifiers, are now fixed, so later versions will still open spreadsheets you save now. The Julia functions and their options may still change before 1.0.
 
 ## Requirements
 
@@ -54,7 +54,7 @@ CallFromCalc is released under the MIT licence; see [LICENSE](LICENSE), which al
 
 ```julia
 using Pkg
-Pkg.add(url="https://github.com/TimG1964/CallFromCalc.jl")   # not yet registered
+Pkg.add("CallFromCalc")
 ```
 
 Pkg downloads the compiled add-in for your platform (a GitHub release artifact holding only the library and its licence). Close LibreOffice and run:

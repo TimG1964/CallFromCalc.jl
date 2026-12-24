@@ -6,12 +6,12 @@ Installation does not require admin rights on the PC.
  * Launch Julia, and copy-paste the following commands into the REPL.
    ```julia
    using Pkg
-   Pkg.add(url="https://github.com/TimG1964/CallFromCalc.jl")
+   Pkg.add("CallFromCalc")
    using CallFromCalc
    CallFromCalc.installme()
 
    ```
-   `Pkg.add` installs the Julia package (from GitHub, as it isn't registered yet), and `CallFromCalc.installme()` installs the LibreOffice extension.
+   `Pkg.add` installs the Julia package, and `CallFromCalc.installme()` installs the LibreOffice extension.
  * Launch LibreOffice Calc, and type `=JLEVAL("1+1")` into a cell. The first call starts Julia, which can take several seconds, and Calc waits for it. Later calls are fast.
  * After updating CallFromCalc, close LibreOffice and run `using CallFromCalc; CallFromCalc.installme()` again: the extension and the Julia package should be the same version. `CallFromCalc.status()` shows both, and which LibreOffice was found.
  * To uninstall the extension, close LibreOffice and run `using CallFromCalc; CallFromCalc.uninstall()`. The Julia package is separate: remove it with `using Pkg; Pkg.rm("CallFromCalc")`.

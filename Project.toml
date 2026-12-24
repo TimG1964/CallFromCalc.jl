@@ -1,6 +1,6 @@
 name = "CallFromCalc"
 uuid = "57bff9dc-bd56-4082-8fe7-5a571b9bc3df"
-version = "0.0.4"
+version = "0.1.0"
 authors = ["Tim Gebbels"]
 
 [deps]

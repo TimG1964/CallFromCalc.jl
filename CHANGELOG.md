@@ -5,6 +5,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-24
+
+The first version for the General registry: install with `Pkg.add("CallFromCalc")`.
+
 After updating, close LibreOffice and run `CallFromCalc.installme()` (the new name of `install`), with the same options as before, so that the extension and the package are the same version.
 
 ### Added
@@ -14,7 +18,7 @@ After updating, close LibreOffice and run `CallFromCalc.installme()` (the new na
 - If the extension and the Julia package are different versions, the message for a call that fails says so.
 - A page of the documentation on the differences from CallFromExcel.jl, and benchmarks in `bench/`.
 - `JL` accepts a function's name without the `JL.` prefix: `=JL("birthday"; 23)` calls `JL.birthday`, unless a function is exposed as exactly `birthday`. `=JL("JL.birthday"; 23)` still works.
-- A TagBot workflow, to tag versions and make GitHub releases once the package is registered.
+- A TagBot workflow, to tag registered versions and make GitHub releases for them.
 
 ### Changed
 
@@ -165,7 +169,8 @@ Until 1.0, names stored in documents may change, so a document saved now might n
 - With Flatpak LibreOffice, Julia must be started by hand (`serve()`). Snap is not supported.
 - Any document that uses `JLEVAL` or `JLCALL` can run arbitrary Julia code; see the README's Security section.
 
-[Unreleased]: https://github.com/TimG1964/CallFromCalc.jl/compare/v0.0.4...HEAD
+[Unreleased]: https://github.com/TimG1964/CallFromCalc.jl/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/TimG1964/CallFromCalc.jl/compare/v0.0.4...v0.1.0
 [0.0.4]: https://github.com/TimG1964/CallFromCalc.jl/compare/v0.0.3...v0.0.4
 [0.0.3]: https://github.com/TimG1964/CallFromCalc.jl/compare/v0.0.2...v0.0.3
 [0.0.2]: https://github.com/TimG1964/CallFromCalc.jl/compare/v0.0.1...v0.0.2
