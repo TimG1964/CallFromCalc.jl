@@ -18,10 +18,20 @@ Your own functions can be worksheet functions too, such as `=JL.BIRTHDAY(23)` - 
 ## [Array formulas](@id array-formulas)
 A formula whose result is a column, a row or a table must be entered as an array formula, with **Ctrl+Shift+Enter** rather than Enter. Select one cell, and Calc fills as many cells as the result needs; select a range, and it fills that range, with `#N/A` in any cells left over. To find the size, Calc calls the function an extra time when you enter the formula from one cell; for a slow function, select the range first. Calc shows the formula in braces, `{=JLEVAL("1:10")}`. Entered with Enter alone, the formula shows only the first value of the result.
 
-LibreOffice 26.8 introduced formulas that spill by themselves, but only for some of Calc's own functions, such as `SORT` and `FILTER`. Functions from extensions still need Ctrl+Shift+Enter.
-
 !!! note "Two or more ranges as arguments"
-    In LibreOffice 26.8, Calc cuts an array formula's result to the size of its _last_ range argument, if the formula calls an extension's function with more than one range. Julia gets the arguments whole; only the result loses rows or columns, which show `#N/A`. A last range of a single row doesn't limit the rows, nor one of a single column the columns. If it affects you, put the range with the most rows last, for example `=JLCALL("(p, x) -> evalpoly.(x, Ref(p))"; B1:B3; A1:A20)`.
+    In LibreOffice 26.8 and 27.2, Calc cuts an array formula's result to the size of its _last_ range argument, if the formula calls an extension's function with more than one range. Julia gets the arguments whole; only the result loses rows or columns, which show `#N/A`. A last range of a single row doesn't limit the rows, nor one of a single column the columns. If it affects you, put the range with the most rows last, for example `=JLCALL("(p, x) -> evalpoly.(x, Ref(p))"; B1:B3; A1:A20)`.
+
+### Formulas that spill
+From LibreOffice 27.2, many formulas entered with Enter alone _spill_: they fill as many cells as their results need, now and whenever the size changes. (LibreOffice 26.8 did so for only a few functions, such as `SORT` and `FILTER`.) LibreOffice does this only for formulas whose outermost function is one of certain functions of its own, and extensions can't add theirs. So `=JLEVAL("1:10")` still needs Ctrl+Shift+Enter. There are two ways round this in 27.2:
+ * **Put the call inside a Calc function that spills.** `=HSTACK(JLEVAL("1:10"))` leaves the result as it is, and spills with Enter alone. `=SORT(JLEVAL("[3,1,2]"))` spills too. Dates and Booleans then show as numbers, so format the cells yourself.
+ * **Write the formula from Julia**, with `spill=true` in [OpenDocumentSpreadsheets.jl](https://github.com/TimG1964/OpenDocumentSpreadsheets.jl)'s `setFormula`. Use the name that the file stores: `ORG.CALLFROMCALC.CALLFROMCALC.` before `JLEVAL`, `JLCALL` or `JL`. For example, `setFormula(sheet, "A1:A10"; val="=ORG.CALLFROMCALC.CALLFROMCALC.JLEVAL(\"1:10\")", spill=true)`.
+
+If other cells are in the way, a formula that spills shows `#SPILL!`.
+
+LibreOffice 27.2's other new functions work with CallFromCalc's too. With a formula that spills in D1, `=JLCALL("sum"; D1#)` passes Julia all of its results. Your own functions work inside `LAMBDA`, with `MAP`, `BYROW`, `BYCOL`, `REDUCE`, `SCAN` and `MAKEARRAY`: `=HSTACK(MAP(A1:A3, LAMBDA(x, JL.BIRTHDAY(x))))` calls Julia for each cell.
+ * In a formula with `LAMBDA`, type the separator that Calc shows, which is `,` by default in English. With `;` instead, 27.2's first release candidate gives an error.
+ * `HSTACK` is there so that the formula spills with Enter alone. `MAP`, `BYCOL` and `SCAN` don't by themselves, even with Calc's own functions.
+ * Write out the `LAMBDA`. The short form `BYCOL(A1:B3, SUM)` is only for Calc's own functions.
 
 ## [`JLCALL`](@id jlcall)
 Call a named Julia function, passing in data from the worksheet.

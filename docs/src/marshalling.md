@@ -13,7 +13,7 @@ This scheme achieves them:
  * A single-column range arrives in Julia as a vector, and a Julia vector returns to the worksheet as a single column.
  * A single-row range arrives in Julia as a two-dimensional array with one row.
 
-There are two exceptions to round-tripping, as Calc passes less to an add-in than it shows: `TRUE` and `FALSE` come back as 1 and 0 (see the demo), and an empty cell inside a range comes back as empty text.
+There are two exceptions to round-tripping, as Calc passes less to an add-in than it shows: `TRUE` and `FALSE` arrive in Julia as numbers, so they come back as 1 and 0 (see the demo), and an empty cell inside a range comes back as empty text.
 
 !!! details "Round-tripping of vectors and matrices"
     ![Round-tripping vectors and matrices between a Calc worksheet and Julia](assets/images/roundtripping.gif)
@@ -47,11 +47,13 @@ From Julia to Calc:
 |:----|:---|
 |Any real number: `Float64`, `Int64`, `BigInt`, `Rational` and so on|Number, exact up to 2^53|
 |`NaN`, `Inf`|`#N/A`, `#NUM!`|
-|`Bool`|1 or 0: format the cell as a Boolean to show `TRUE` or `FALSE`|
+|`Bool`|`TRUE` or `FALSE` (1 or 0 [before LibreOffice 27.2](@ref result-formats))|
 |`String`, `Char`, `Symbol`|Text|
 |`missing`, `nothing`|Empty text|
-|`Date`, `DateTime`, `Time`|Its number: format the cell as a date or time to show it as one|
-|`Day`, `Hour` and other periods of fixed length, such as the difference between two dates|The number of days. A `Month` or `Year` has no fixed length, and is text.|
+|`Date`, `DateTime`, `Time`|A date or time (its number [before LibreOffice 27.2](@ref result-formats))|
+|`Day`, `Week`, such as the difference between two dates|The number of days|
+|`Hour`, `Minute` and shorter periods, such as the difference between two `DateTime`s|A duration, such as `36:00:00` for `Hour(36)` (a number of days [before LibreOffice 27.2](@ref result-formats))|
+|`Month`, `Year`|Text, as they have no fixed length|
 |A [complex number](@ref complex-numbers)|Text that Calc's complex-number functions read, such as `1-2i`, or a number if the imaginary part is 0|
 |An `@enum` value, `UUID`, `VersionNumber` or IP address|Text, as `string` gives it|
 |[`CalcError`](@ref): `ERR_NA`, `ERR_NUM`, `ERR_VALUE`, `ERR_DIV0`|`#N/A`, `#NUM!`, `#VALUE!`, `#DIV/0!`|
@@ -91,7 +93,15 @@ The arguments of [your own worksheet functions](own_functions.md) are converted 
 ## [Dates](@id dates)
 A date in Calc is a number with a date format: the days since the document's _null date_, normally 30 December 1899 (Tools > Options > LibreOffice Calc > Calculate). Add-in functions get the number and not the format, so a date passed to `JLCALL` arrives as a plain number. Declare an argument of your own function as a `Date` to receive a date, whatever null date the document uses: `@calc weekday(d::Date) = dayname(d)`, with `using Dates`.
 
-`Date` and `DateTime` results become numbers in the same way, using the document's own null date. An add-in can't set a cell's format, so format the cell as a date.
+`Date` and `DateTime` results become numbers in the same way, using the document's own null date, and Calc shows them as dates.
+
+## [Formats of results](@id result-formats)
+From LibreOffice 27.2, Julia's dates, times, durations and Booleans take Calc's standard format for their type, as the results of Calc's own `DATE` and `TRUE` do. This also works in arrays and tables, where each value has its own format, and for [asynchronous functions](own_functions.md#Asynchronous-functions).
+ * A format you have given the cell yourself is kept.
+ * To show a plain number instead, format the cell as a number. For a Boolean you can also return `Int(b)`.
+ * If another function takes the array, as in `=HSTACK(JLEVAL("[true, false]"))`, the formats are lost.
+
+Before LibreOffice 27.2, an add-in can't format its results. They show as plain numbers, so format the cells yourself.
 
 ## [Tables](@id tables)
 A `DataFrame`, or any other table that supports [Tables.jl](https://tables.juliadata.org/stable/), returns as a range with the column names in its first row. Enter the formula as an [array formula](@ref array-formulas): with Enter alone, the cell shows only the first column's name.

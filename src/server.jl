@@ -332,6 +332,7 @@ function _handle(req, port)
     req.target == "/ping" && return _text_response("CallFromCalc")
     try
         nulldate = _parse_nulldate(HTTP.header(req, "X-CallFromCalc-NullDate", ""))
+        formats = HTTP.header(req, "X-CallFromCalc-Formats", "") == "1"   # LibreOffice 27.2 or later
         # invokelatest: a kept-alive connection is served by one long-running task, whose world
         # age would otherwise hide functions defined by earlier requests.
         if req.target == "/invoke"
@@ -340,7 +341,9 @@ function _handle(req, port)
             # pool, so this interactive-pool handler, and the calls Calc makes meanwhile, are
             # not held up by it.
             async = HTTP.header(req, "X-CallFromCalc-Async", "") == "1"
-            run() = with_nulldate(() -> Base.invokelatest(srv_invoke_inner, body, async), nulldate)
+            run() = with_formats(formats) do
+                with_nulldate(() -> Base.invokelatest(srv_invoke_inner, body, async), nulldate)
+            end
             reply = async ? fetch(Threads.@spawn :default run()) : run()
             return _response(_add_version_note(reply, HTTP.header(req, "X-CallFromCalc-Version", "")))
         end

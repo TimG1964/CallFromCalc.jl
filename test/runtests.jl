@@ -127,6 +127,30 @@ CallFromCalc.DataAPI.unwrap(w::ToyWrapped) = w.x
         _nulldate[] = Date(1899, 12, 30)
     end
 
+    @testset "number formats" begin
+        plain(x) = encode_value(x)
+        sent(x) = CallFromCalc.with_formats(() -> encode_value(x), true)
+        F(kind, x) = [UInt8('F'); UInt8(kind); reinterpret(UInt8, [x])]
+        @test sent(Date(1899, 12, 31)) == F(1, 1.0)
+        @test sent(Time(6)) == F(2, 0.25)
+        @test sent(DateTime(1899, 12, 31, 6)) == F(3, 1.25)
+        @test sent(Hour(36)) == sent(Millisecond(129_600_000)) == F(4, 1.5)
+        @test sent(Day(3)) == plain(3) && sent(Week(1)) == plain(7)             # not 72:00:00
+        @test sent(Date(2026, 12, 13) - Date(2026, 12, 10)) == plain(3)
+        # Without the add-in's request for them, nothing changes.
+        @test plain(Date(1899, 12, 31)) == plain(1.0) && plain(Time(6)) == plain(0.25) && plain(Hour(36)) == plain(1.5)
+        @test plain([true, false]) == plain([1.0, 0.0]) && plain([true false]) == plain([1.0 0.0])
+        # Bools are sent one by one, so that the add-in sees what they are; numbers still as a block.
+        @test sent([true, false]) == [UInt8('v'); reinterpret(UInt8, [UInt32(2)]); sent(true); sent(false)]
+        @test sent([true false])[1] == UInt8('m') && sent(trues(2))[1] == UInt8('v')
+        @test sent([1, 2]) == plain([1, 2]) && sent(true) == plain(true) == UInt8['B', 0x01]
+        @test sent(Bool[]) == UInt8['E']
+        table = (d=[Date(1899, 12, 31), missing], n=[1.5, 2.5])
+        @test isequal(decode_value(sent(table)), decode_value(plain(table)))
+        @test count(==(UInt8('F')), sent(table)) == 1
+        @test !CallFromCalc.formats_on()
+    end
+
     @testset "arrays" begin
         @test decode_value(encode_value([1, 2, 3])) == [1.0, 2.0, 3.0]
         @test decode_value(encode_value(1:3)) isa Vector{Float64}
@@ -479,6 +503,26 @@ end
         end
     end
 
+    @testset "a launcher that hangs is stopped with what it started" begin
+        # As LibreOffice's unopkg does, the launcher starts another program and waits for it. That
+        # one writes to a file for as long as it lives (a minute at most). The launcher is a shell
+        # script, as a Julia process on Windows would take its child with it when killed.
+        dir = mktempdir()
+        beat, child = joinpath.(dir, ("beat", "child.jl"))
+        launcher = joinpath(dir, Sys.iswindows() ? "launcher.bat" : "launcher.sh")
+        write(child, "for _ in 1:600; open(io -> write(io, '.'), ARGS[1], \"a\"); sleep(0.1); end")
+        command = join(("\"$arg\"" for arg in `$(Base.julia_cmd()) --startup-file=no $child $beat`), " ")
+        write(launcher, Sys.iswindows() ? "@$command\r\n@exit /b 0\r\n" : "$command\ntrue\n")
+        lo = CallFromCalc.LibreOffice(dir, :installed, "test",
+                                      Sys.iswindows() ? `cmd /c $launcher` : `sh $launcher`, ``)
+        @test_throws "did not finish" CallFromCalc._unopkg(lo, `list`; timeout=12, capture=true)
+        @test isfile(beat)                                      # it had started
+        sleep(1)
+        size = filesize(beat)
+        sleep(1.5)
+        @test filesize(beat) == size                            # and is no longer running
+    end
+
     @testset "configuration and launch" begin
         cfg = CallFromCalc.addin_config(; comms_dir="/c d", launch=["julia", "-e", "1"])
         @test cfg == "comms_dir=/c d\nlaunch=julia\x1f-e\x1f1\n"
@@ -567,6 +611,14 @@ end
             d = eval_cell(url, [hdr; "X-CallFromCalc-NullDate" => "1904-01-01"], "Dates.Date(1904,1,2)").body
             @test decode_value(d) == 1.0
             @test decode_value(eval_cell(url, hdr, "Dates.Date(1899,12,31)").body) == 1.0
+        end
+
+        @testset "number formats, if the add-in asks" begin
+            body(h) = eval_cell(url, [hdr; h], "Dates.Date(1899,12,31)").body
+            f = "X-CallFromCalc-Formats" => "1"
+            @test body(f)[1:2] == UInt8['F', 0x01] && body(Pair{String,String}[])[1] == UInt8('D')
+            @test body([f, "X-CallFromCalc-Async" => "1"])[1] == UInt8('F')
+            @test decode_value(body([f, "X-CallFromCalc-NullDate" => "1899-12-31"])) == 0.0
         end
 
         @testset "a different version of the add-in" begin

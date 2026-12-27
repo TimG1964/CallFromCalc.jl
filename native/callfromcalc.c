@@ -29,6 +29,7 @@
  * For developers:
  *   CALLFROMCALC_TIMING              1: also log how long each call took to encode, answer and decode
  *   CALLFROMCALC_ANY_ARRAYS          if set, return arrays of numbers as [][]any, not [][]double
+ *   CALLFROMCALC_NO_FORMATS          if set, give Calc no number formats, as before LibreOffice 27.2
  */
 #if !defined(_WIN32) && !defined(_GNU_SOURCE)
 #define _GNU_SOURCE   /* dladdr */
@@ -114,6 +115,9 @@ static typelib_TypeDescription *td_queryInterface;     /* XInterface::queryInter
 static typelib_TypeDescription *td_modified;           /* XResultListener::modified */
 static typelib_TypeDescription *td_calculateAll;       /* XCalculatable::calculateAll */
 static typelib_TypeDescriptionReference *t_volres, *t_calculatable;
+/* com.sun.star.sheet.FormattedResult, a result with number formats: NULL before LibreOffice 27.2. */
+static typelib_CompoundTypeDescription *td_formatted;
+static typelib_TypeDescriptionReference *t_formatted, *t_short_seq, *t_short_seq_seq, *t_string_seq_seq;
 static typelib_TypeDescriptionReference *t_types[5];
 static int g_resolved;
 
@@ -169,6 +173,39 @@ static typelib_TypeDescription *member_td(const char *iface, const char *member)
     return found;
 }
 
+static int ustr_eq(const rtl_uString *s, const char *a);
+
+/* Looks for FormattedResult, whose members are Value, NumberFormatTypes and NumberFormatCodes.
+   Without it, or if it isn't as expected, results simply have no formats. */
+static void resolve_formats(void)
+{
+    static const char *const name = "com.sun.star.sheet.FormattedResult";
+    const char *off = getenv("CALLFROMCALC_NO_FORMATS");
+    if (off && *off)
+        return;
+    rtl_uString *nm = NULL;
+    typelib_TypeDescription *td = NULL;
+    p_rtl_uString_newFromAscii(&nm, name);
+    p_typelib_typedescription_getByName(&td, nm);
+    p_rtl_uString_release(nm);
+    if (!td)
+        return;
+    typelib_CompoundTypeDescription *c = (typelib_CompoundTypeDescription *)td;
+    if (td->eTypeClass != typelib_TypeClass_STRUCT || c->nMembers != 3 || !c->pMemberOffsets
+        || c->ppTypeRefs[0]->eTypeClass != typelib_TypeClass_ANY
+        || !ustr_eq(c->ppTypeRefs[1]->pTypeName, "[][]short")
+        || !ustr_eq(c->ppTypeRefs[2]->pTypeName, "[][]string"))
+    {
+        p_typelib_typedescription_release(td);
+        return;
+    }
+    p_typelib_typedescriptionreference_newByAsciiName(&t_short_seq, typelib_TypeClass_SEQUENCE, "[]short");
+    p_typelib_typedescriptionreference_newByAsciiName(&t_short_seq_seq, typelib_TypeClass_SEQUENCE, "[][]short");
+    p_typelib_typedescriptionreference_newByAsciiName(&t_string_seq_seq, typelib_TypeClass_SEQUENCE, "[][]string");
+    p_typelib_typedescriptionreference_newByAsciiName(&t_formatted, typelib_TypeClass_STRUCT, name);
+    td_formatted = c;   /* kept for as long as the library is loaded, like the others */
+}
+
 static int resolve(void)
 {
     if (g_resolved)
@@ -214,6 +251,7 @@ static int resolve(void)
         "com.sun.star.lang.XServiceInfo", "com.sun.star.lang.XTypeProvider" };
     for (int i = 0; i < 5; ++i)
         p_typelib_typedescriptionreference_newByAsciiName(&t_types[i], typelib_TypeClass_INTERFACE, typeNames[i]);
+    resolve_formats();
 #ifdef _WIN32
     WSADATA wsa;
     if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0)
@@ -1505,9 +1543,21 @@ static void any_number(uno_Any *a, double d)
         any_double(a, d);                 /* +-Inf -> #NUM! (Calc's own conversion) */
 }
 
-/* One scalar (tag already read) into *out. Returns 0 if the data is malformed. */
-static int rd_scalar(Rd *r, unsigned char tag, uno_Any *out)
+/* The format types of numbers: constants of com.sun.star.util.NumberFormat. */
+#define FMT_NONE 0              /* ALL: a number without a format */
+#define FMT_DATE 2
+#define FMT_TIME 4
+#define FMT_DATETIME 6
+#define FMT_LOGICAL 1024
+#define FMT_DURATION 8196
+#define FMT_NOT_A_NUMBER (-1)   /* ours: text or an error, which a format doesn't affect */
+
+/* One scalar (tag already read) into *out, and its format type into *fmt. Returns 0 if the
+   data is malformed. */
+static int rd_scalar(Rd *r, unsigned char tag, uno_Any *out, sal_Int16 *fmt)
 {
+    static const sal_Int16 kinds[] = { FMT_NONE, FMT_DATE, FMT_TIME, FMT_DATETIME, FMT_DURATION };   /* codec.jl's F_... */
+    *fmt = FMT_NOT_A_NUMBER;
     double d;
     unsigned char u;
     sal_uInt32 n;
@@ -1516,6 +1566,12 @@ static int rd_scalar(Rd *r, unsigned char tag, uno_Any *out)
         case 'D':
             if (!rd_f64(r, &d)) return 0;
             any_number(out, d);
+            *fmt = FMT_NONE;
+            return 1;
+        case 'F':
+            if (!rd_u8(r, &u) || !rd_f64(r, &d)) return 0;
+            any_number(out, d);
+            *fmt = u < sizeof kinds / sizeof *kinds ? kinds[u] : FMT_NONE;
             return 1;
         case 'S':
             if (!rd_u32(r, &n) || r->p + n > r->end) return 0;
@@ -1528,6 +1584,7 @@ static int rd_scalar(Rd *r, unsigned char tag, uno_Any *out)
         case 'B':
             if (!rd_u8(r, &u)) return 0;
             any_double(out, u ? 1.0 : 0.0);   /* a returned UNO boolean shows as 0 */
+            *fmt = FMT_LOGICAL;
             return 1;
         case 'N':
             if (!rd_u8(r, &u)) return 0;
@@ -1537,6 +1594,62 @@ static int rd_scalar(Rd *r, unsigned char tag, uno_Any *out)
         default:
             return 0;
     }
+}
+
+/* Turns the result *out into a FormattedResult, if any of its nr x nc values has a format and
+   LibreOffice knows the type. fmts holds each value's format type, column-major. If there is no
+   memory for it, the result stays as it is. */
+static void add_formats(uno_Any *out, const sal_Int16 *fmts, sal_uInt32 nr, sal_uInt32 nc)
+{
+    if (!td_formatted)
+        return;
+    int formatted = 0, same = 1;
+    sal_Int16 first = FMT_NOT_A_NUMBER;
+    size_t n = (size_t)nr * nc;
+    for (size_t k = 0; k < n; ++k)
+    {
+        if (fmts[k] == FMT_NOT_A_NUMBER)
+            continue;
+        formatted |= fmts[k] != FMT_NONE;
+        if (first == FMT_NOT_A_NUMBER)
+            first = fmts[k];
+        same &= fmts[k] == first;
+    }
+    if (!formatted)
+        return;
+    if (same)   /* one format can stand for every value */
+    {
+        fmts = &first;
+        nr = nc = 1;
+    }
+    char *res = (char *)calloc(1, (size_t)td_formatted->aBase.nSize);
+    uno_Sequence **rows = (uno_Sequence **)calloc(nr, sizeof *rows);
+    sal_Int16 *row = (sal_Int16 *)malloc((size_t)nc * sizeof *row);
+    if (res && rows && row)
+    {
+        for (sal_uInt32 i = 0; i < nr; ++i)
+        {
+            for (sal_uInt32 c = 0; c < nc; ++c)
+            {
+                sal_Int16 f = fmts[(size_t)c * nr + i];
+                row[c] = f == FMT_NOT_A_NUMBER ? FMT_NONE : f;
+            }
+            p_uno_type_sequence_construct(&rows[i], t_short_seq, row, (sal_Int32)nc, NULL);
+        }
+        const sal_Int32 *at = td_formatted->pMemberOffsets;
+        /* Constructed in place, as an any that holds a number points into itself. */
+        p_uno_type_any_construct((uno_Any *)(res + at[0]), out->pData, out->pType, NULL);
+        p_uno_type_sequence_construct((uno_Sequence **)(res + at[1]), t_short_seq_seq, rows, (sal_Int32)nr, NULL);
+        p_uno_type_sequence_construct((uno_Sequence **)(res + at[2]), t_string_seq_seq, NULL, 0, NULL);
+        p_uno_any_destruct(out, NULL);
+        p_uno_type_any_construct(out, res, t_formatted, NULL);
+        p_uno_type_destructData(res, t_formatted, NULL);
+        for (sal_uInt32 i = 0; i < nr; ++i)
+            p_uno_type_destructData(&rows[i], t_short_seq, NULL);
+    }
+    free(res);
+    free(rows);
+    free(row);
 }
 
 static double calc_number(double d)   /* NaN -> #N/A, as in any_number */
@@ -1579,7 +1692,8 @@ static int rd_double_array(Rd *r, sal_uInt32 nr, sal_uInt32 nc, uno_Any *out)
     return 1;
 }
 
-/* An array result: [][]any, row-major, built from Julia's column-major data. */
+/* An array result: [][]any, row-major, built from Julia's column-major data, with the formats
+   of its values if it has any. */
 static int rd_array(Rd *r, unsigned char tag, uno_Any *out)
 {
     sal_uInt32 nr, nc = 1;
@@ -1593,7 +1707,8 @@ static int rd_array(Rd *r, unsigned char tag, uno_Any *out)
     if (floats && !getenv("CALLFROMCALC_ANY_ARRAYS"))   /* the env var: for comparing, in tests */
         return rd_double_array(r, nr, nc, out);
     uno_Sequence **rows = (uno_Sequence **)calloc(nr, sizeof *rows);
-    if (!rows) return 0;
+    sal_Int16 *fmts = td_formatted && !floats ? (sal_Int16 *)malloc((size_t)nr * nc * sizeof *fmts) : NULL;
+    if (!rows) { free(fmts); return 0; }
     int ok = 1;
     for (sal_uInt32 i = 0; i < nr; ++i)
         p_uno_type_sequence_construct(&rows[i], t_any_seq, NULL, (sal_Int32)nc, NULL);   /* void anys */
@@ -1612,7 +1727,10 @@ static int rd_array(Rd *r, unsigned char tag, uno_Any *out)
             else
             {
                 unsigned char t;
-                ok = rd_u8(r, &t) && rd_scalar(r, t, slot);
+                sal_Int16 fmt;
+                ok = rd_u8(r, &t) && rd_scalar(r, t, slot, &fmt);
+                if (ok && fmts)
+                    fmts[(size_t)c * nr + i] = fmt;
                 if (!ok)
                     any_void(slot);   /* keep the sequence valid for destruction */
             }
@@ -1623,7 +1741,10 @@ static int rd_array(Rd *r, unsigned char tag, uno_Any *out)
         p_uno_type_sequence_construct(&outer, t_any_seq_seq, rows, (sal_Int32)nr, NULL);
         p_uno_type_any_construct(out, &outer, t_any_seq_seq, NULL);
         p_uno_type_destructData(&outer, t_any_seq_seq, NULL);
+        if (fmts)
+            add_formats(out, fmts, nr, nc);
     }
+    free(fmts);
     for (sal_uInt32 i = 0; i < nr; ++i)
         p_uno_type_destructData(&rows[i], t_any_seq, NULL);
     free(rows);
@@ -1651,8 +1772,15 @@ static void decode_result(uno_Any *ret, const char *s, size_t n)
             if (rd_array(&r, tag, ret))
                 return;
         }
-        else if (rd_scalar(&r, tag, ret))
-            return;
+        else
+        {
+            sal_Int16 fmt;
+            if (rd_scalar(&r, tag, ret, &fmt))
+            {
+                add_formats(ret, &fmt, 1, 1);
+                return;
+            }
+        }
     }
     any_errorz(ret, "CallFromCalc could not read Julia's reply (are the add-in and package versions the same?)");
 }
@@ -1785,7 +1913,8 @@ static void jl_invoke(const typelib_InterfaceMethodTypeDescription *m, uno_Any *
     memcpy(body.p + count_at, &n, 4);
     char hdr[256], nd[64];
     null_date(props, nd, sizeof nd);
-    snprintf(hdr, sizeof hdr, "%sContent-Type: application/octet-stream\r\n", nd);
+    snprintf(hdr, sizeof hdr, "%sContent-Type: application/octet-stream\r\n%s", nd,
+             td_formatted ? "X-CallFromCalc-Formats: 1\r\n" : "");   /* formats of numbers in the reply */
     add_model(props);
     if (is_async_method(m->aBase.pMemberName))
     {

@@ -5,6 +5,25 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+LibreOffice 27.2 lets an add-in format its results, so dates from Julia now show as dates. Tested with its first release candidate.
+
+After updating, close LibreOffice and run `CallFromCalc.installme()`, with the same options as before.
+
+### Added
+
+- **Dates, times, durations and Booleans show as such in LibreOffice 27.2 or later**: `=JLEVAL("today()")`, after `using Dates`, shows a date, where it showed a number such as 46383. This includes arrays, tables and asynchronous functions. A format you have given the cell is kept, and a `Day` or `Week` is still a number of days. In earlier versions of LibreOffice nothing changes.
+- `test/e2e_formats.jl`, run in CI on every platform, checks what Calc shows for each of these.
+- `test/e2e_spill.jl`, also run in CI, checks CallFromCalc's functions in formulas that spill, and inside `LAMBDA` with `MAP`, `BYROW`, `BYCOL`, `REDUCE`, `SCAN` and `MAKEARRAY`.
+- The documentation covers LibreOffice 27.2's formulas that spill. Functions from extensions don't spill with Enter alone, but `=HSTACK(JLEVAL("1:10"))` does.
+
+### Changed
+
+- The compiled add-in has changed.
+
+### Fixed
+
+- If LibreOffice's `unopkg` hung while `installme`, `register_functions`, `uninstall` or `status` was using it, only its launcher was stopped after the time limit, and `unopkg.bin` was left running in the background. Both are now stopped.
+
 ## [0.1.0] - 2026-12-24
 
 The first version for the General registry: install with `Pkg.add("CallFromCalc")`.

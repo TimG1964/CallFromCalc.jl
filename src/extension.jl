@@ -425,10 +425,35 @@ function _installed_extension(lo::LibreOffice, profile)
     (version=VersionNumber(v[1]), folder=folder)
 end
 
+# Kill `p` and every process it started. LibreOffice's soffice and unopkg are launchers for
+# soffice.bin and unopkg.bin. Killing the launcher alone can leave the other running: on Windows
+# unopkg.bin stays, though soffice.bin does not. Children are found through their parent, so they
+# are listed before it is killed.
+function _kill_tree(p::Base.Process)
+    process_running(p) || return nothing
+    try
+        if Sys.iswindows()
+            run(pipeline(`taskkill /F /T /PID $(getpid(p))`; stdout=devnull, stderr=devnull))
+        else
+            for pid in _descendants(getpid(p))
+                run(pipeline(ignorestatus(`kill -9 $pid`); stdout=devnull, stderr=devnull))
+            end
+        end
+    catch   # no taskkill or pgrep, or it has just ended: at least the launcher is killed, below
+    end
+    process_running(p) && kill(p, Base.SIGKILL)
+    nothing
+end
+
+function _descendants(pid::Integer)
+    children = parse.(Int, split(read(pipeline(ignorestatus(`pgrep -P $pid`); stderr=devnull), String)))
+    [children; reduce(vcat, _descendants.(children); init=Int[])]
+end
+
 # Run LibreOffice's unopkg with `args`, killing it after `timeout` seconds: it can wait forever
 # for a profile that a running LibreOffice holds. Returns its output if `capture`. The output
-# goes to a file, not a pipe: on Linux and macOS `unopkg` is a launcher for unopkg.bin, which
-# can outlive a killed launcher and would hold a pipe open, so reading it would never end.
+# goes to a file, not a pipe: if unopkg.bin outlived its launcher (see _kill_tree), it would hold
+# a pipe open, and reading it would never end.
 function _unopkg(lo::LibreOffice, args::Cmd; timeout::Real=300, capture::Bool=false)
     cmd = `$(lo.unopkg) $args`
     timedout = Ref(false)
@@ -437,7 +462,7 @@ function _unopkg(lo::LibreOffice, args::Cmd; timeout::Real=300, capture::Bool=fa
         # Never the caller's stdout either: it may be a pipe that someone reads to the end.
         p = run(pipeline(cmd; stdout=io, stderr=capture ? devnull : io); wait=false)
         timer = Timer(timeout) do _
-            process_running(p) && (timedout[] = true; kill(p, Base.SIGKILL))
+            process_running(p) && (timedout[] = true; _kill_tree(p))
         end
         try
             wait(p)
@@ -480,7 +505,7 @@ function _create_profile(lo::LibreOffice, profile; quiet::Bool=false, timeout::R
     quiet || @info "Starting LibreOffice once, headless, to create its user profile."
     p = run(pipeline(`$(lo.soffice) $(_profile_args(profile)) --headless --terminate_after_init`;
                      stdout=devnull, stderr=devnull); wait=false)
-    timer = Timer(_ -> process_running(p) && kill(p, Base.SIGKILL), timeout)
+    timer = Timer(_ -> _kill_tree(p), timeout)
     try wait(p) finally close(timer) end
     isdir(joinpath(_user_profile(lo, profile), "config")) ||
         @warn "LibreOffice did not create its user profile; if CallFromCalc functions show #NAME?, start LibreOffice once and run CallFromCalc.installme() again."

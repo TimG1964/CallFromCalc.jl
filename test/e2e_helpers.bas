@@ -31,3 +31,13 @@ Sub Report(text As String)
     Close #f
 End Sub
 
+' 1 in LibreOffice 27.2 or later, which has this type, otherwise 0.
+Function HasFormattedResult() As Integer
+    Dim s As Object
+    HasFormattedResult = 0
+    On Error GoTo Missing
+    s = CreateUnoStruct("com.sun.star.sheet.FormattedResult")   ' Null, not an error, if unknown
+    If Not IsNull(s) Then HasFormattedResult = 1
+Missing:
+End Function
+

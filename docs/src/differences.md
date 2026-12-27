@@ -41,6 +41,7 @@ There are no functions for macros: Calc's Basic can evaluate a worksheet formula
 - **Arguments are converted** to the types your function declares, such as a whole number to an `Int`. CallFromExcel passes them as they arrive.
 - **Tables and dictionaries** fill a range. In both packages a `DataFrame` does; in CallFromCalc so do any other Tables.jl table, a `Dict` and a `NamedTuple`.
 - **Complex numbers** return as `1+1i`, not `1+i`. Calc reads both, and Julia's `parse` reads only the first.
+- **Dates, times and Booleans** show as such from LibreOffice 27.2, and as numbers before that: see [Formats of results](@ref result-formats).
 - **`TRUE` and `FALSE`** arrive as 1 and 0, as Calc has no Boolean values, and an empty cell inside a range as empty text.
 
 See [Marshalling](marshalling.md) for the full rules.

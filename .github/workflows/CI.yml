@@ -110,6 +110,16 @@ jobs:
         timeout-minutes: 15
         run: julia --project=. test/e2e_async.jl "$PROFILE"
 
+      # Before LibreOffice 27.2 this checks that dates and Booleans are still plain numbers.
+      - name: End to end (dates, times and Booleans show as such)
+        timeout-minutes: 15
+        run: julia --project=. test/e2e_formats.jl "$PROFILE"
+
+      # Before LibreOffice 27.2 this checks only the formulas that those versions have.
+      - name: End to end (formulas that spill, and LAMBDA)
+        timeout-minutes: 15
+        run: julia --project=. test/e2e_spill.jl "$PROFILE"
+
   flatpak:
     # Flathub's LibreOffice, which can't start Julia: the test serves from its own Julia. Uses
     # the released add-in (Artifacts.toml), as a user's install would.

@@ -11,8 +11,8 @@ CallFromCalc is a LibreOffice extension that lets you use any Julia function in 
  * Runs on Windows, macOS and Linux, with LibreOffice 7.6 or later.
  * CallFromCalc is the Calc counterpart of [CallFromExcel](https://github.com/PGS62/CallFromExcel.jl), by Philip Swannell. It is a separate package, but follows CallFromExcel's design and adapts parts of its code and of this documentation, including the examples.
 
-!!! note "Pre-release"
-    CallFromCalc is at version 0.0.x. The names that spreadsheets store for its functions are now fixed, so later versions will still open spreadsheets you save now. The Julia functions and their options may still change before version 1.0.
+!!! note "Early release"
+    CallFromCalc is at version 0.1.x. The names that spreadsheets store for its functions are now fixed, so later versions will still open spreadsheets you save now. The Julia functions and their options may still change before version 1.0.
 
 !!! warning "Open only documents you trust"
     A document whose formulas call `JLEVAL` or `JLCALL` can run any Julia code when it recalculates, and LibreOffice's macro security does not cover add-in functions. See [Security](how_it_works.md#Security).

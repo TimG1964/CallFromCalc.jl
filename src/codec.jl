@@ -18,6 +18,8 @@
 #   E                         empty (nothing, missing; an empty Calc cell)
 #   D <f64>                   number
 #   B <u8>                    Bool (Julia -> Calc only; Calc has no Boolean values)
+#   F <u8 kind> <f64>         number with a format (Julia -> Calc only, if the request allows it):
+#                             kind 1 date, 2 time, 3 date and time, 4 duration
 #   S <u32 n> <n bytes>       String, UTF-8
 #   N <u8 code>               Calc error value: 1 #N/A, 2 #NUM!, 3 #VALUE!, 4 #DIV/0!
 #   V <u32 n> <n f64>         Vector{Float64}             (a column in Calc)
@@ -26,15 +28,18 @@
 #   m <u32 r> <u32 c> <r*c values, column-major>  matrix of scalar values
 #   X <u32 n> <n bytes>       (responses only, top level) the call failed: message, UTF-8
 #
-# Elements of v and m are scalars (E, D, B, S, N): arrays do not nest.
+# Elements of v and m are scalars (E, D, B, F, S, N): arrays do not nest.
 #
 # Requests: /invoke (and /touch) send
 #   S <method name>  <u32 nargs>  nargs values
-# with the header X-CallFromCalc-NullDate: yyyy-mm-dd, the document's null date.
+# with the header X-CallFromCalc-NullDate: yyyy-mm-dd, the document's null date, and, if
+# LibreOffice can take number formats from an add-in (27.2 or later), X-CallFromCalc-Formats: 1.
+# Without that header a reply has no F, and dates and times are plain numbers (D).
 
 const T_EMPTY = UInt8('E')
 const T_DOUBLE = UInt8('D')
 const T_BOOL = UInt8('B')
+const T_FORMATTED = UInt8('F')
 const T_STRING = UInt8('S')
 const T_ERROR = UInt8('N')
 const T_FVEC = UInt8('V')
@@ -73,6 +78,18 @@ Base.setindex!(::_NullDate, d::Date) = (_nulldate_default[] = d)
 "Run `f()` with the null date `d` for this task."
 with_nulldate(f, d::Date) = task_local_storage(f, :callfromcalc_nulldate, d)
 
+# The kinds of number that Calc is asked to format (tag F). They must match native/callfromcalc.c.
+const F_DATE = 0x01
+const F_TIME = 0x02
+const F_DATETIME = 0x03
+const F_DURATION = 0x04
+
+"Whether the call being answered takes number formats: false unless `with_formats` says so."
+formats_on() = get(task_local_storage(), :callfromcalc_formats, false)::Bool
+
+"Run `f()` with number formats on or off, for this task."
+with_formats(f, on::Bool) = task_local_storage(f, :callfromcalc_formats, on)
+
 # Strings sent to Calc must be valid UTF-8: invalid sequences become U+FFFD.
 calc_valid(s::AbstractString) = isvalid(s) ? String(s) : map(c -> isvalid(c) ? c : '�', String(s))
 
@@ -91,7 +108,7 @@ function write_failure(io::IO, message::AbstractString)
 end
 
 # Arrays do not nest in the format, so there are two functions. write_scalar writes exactly one
-# scalar value (E, D, B, S or N) whatever it is given, and is used for array elements.
+# scalar value (E, D, B, F, S or N) whatever it is given, and is used for array elements.
 # write_value, for a whole result, also lays containers and tables out as arrays.
 
 write_scalar(io::IO, x::Float64) = isnan(x) ? write(io, T_ERROR, ERR_NA.code) : write(io, T_DOUBLE, x)
@@ -102,12 +119,16 @@ write_scalar(io::IO, x::AbstractChar) = write_scalar(io, string(isvalid(x) ? x :
 write_scalar(io::IO, x::Symbol) = write_scalar(io, String(x))
 write_scalar(io::IO, ::Union{Nothing,Missing}) = write(io, T_EMPTY)
 write_scalar(io::IO, x::CalcError) = write(io, T_ERROR, x.code)
-write_scalar(io::IO, x::Date) = write_scalar(io, Float64(Dates.value(x - _nulldate[])))
+write_scalar(io::IO, x::Date) = write_formatted(io, F_DATE, Float64(Dates.value(x - _nulldate[])))
 write_scalar(io::IO, x::DateTime) =
-    write_scalar(io, Dates.value(x - DateTime(_nulldate[])) / 86_400_000)
-# Calc's times and durations are numbers of days.
-write_scalar(io::IO, x::Time) = write_scalar(io, Dates.value(x) / 86_400_000_000_000)
-write_scalar(io::IO, x::Dates.FixedPeriod) = write_scalar(io, x / Day(1))
+    write_formatted(io, F_DATETIME, Dates.value(x - DateTime(_nulldate[])) / 86_400_000)
+# Calc's times and durations are numbers of days. Days and weeks get no format, so that the
+# difference between two dates shows as 3, not 72:00:00.
+write_scalar(io::IO, x::Time) = write_formatted(io, F_TIME, Dates.value(x) / 86_400_000_000_000)
+write_scalar(io::IO, x::Dates.FixedPeriod) = write_formatted(io, F_DURATION, x / Day(1))
+write_scalar(io::IO, x::Union{Day,Week}) = write_scalar(io, x / Day(1))
+write_formatted(io::IO, kind::UInt8, x::Float64) =
+    formats_on() ? write(io, T_FORMATTED, kind, x) : write_scalar(io, x)
 # Types whose plain text (print) suits a cell better than what the REPL shows.
 write_scalar(io::IO, x::Union{Enum,Base.UUID,VersionNumber,Sockets.IPAddr}) = write_scalar(io, string(x))
 
@@ -149,14 +170,18 @@ repl_text(x) = sprint(show, MIME"text/plain"(), x)
 write_value(io::IO, x::Union{Number,AbstractString,Symbol,Nothing,Missing}) = write_scalar(io, x)
 write_value(io::IO, x) = Tables.istable(x) ? write_table(io, x) : write_scalar(io, x)
 
-# Arrays. A vector is a column. Arrays of numbers go as raw Float64 blocks.
+# Arrays. A vector is a column. Arrays of numbers go as raw Float64 blocks, as do those of Bools
+# unless Calc can show them as TRUE and FALSE.
+as_bools(x) = eltype(x) === Bool && formats_on()
 function write_value(io::IO, x::AbstractVector{<:Real})
     isempty(x) && return write(io, T_EMPTY)
+    as_bools(x) && return write_cells(io, x)
     write(io, T_FVEC, UInt32(length(x)))
     x isa Vector{Float64} ? write(io, x) : write(io, Float64[Float64(v) for v in x])
 end
 function write_value(io::IO, x::AbstractMatrix{<:Real})
     isempty(x) && return write(io, T_EMPTY)
+    as_bools(x) && return write_cells(io, x)
     write(io, T_FMAT, UInt32(size(x, 1)), UInt32(size(x, 2)))
     x isa Matrix{Float64} ? write(io, x) : write(io, Float64[Float64(v) for v in x])
 end
@@ -164,15 +189,14 @@ function write_value(io::IO, x::AbstractVector)
     Tables.istable(x) && same_names(x) && return write_table(io, x)   # such as a vector of NamedTuples
     isempty(x) && return write(io, T_EMPTY)
     n = row_width(x)
-    n > 0 && return write_rows(io, x, n)
-    write(io, T_VEC, UInt32(length(x)))
-    for v in x
-        write_scalar(io, v)
-    end
+    n > 0 ? write_rows(io, x, n) : write_cells(io, x)
 end
-function write_value(io::IO, x::AbstractMatrix)
-    isempty(x) && return write(io, T_EMPTY)
-    write(io, T_MAT, UInt32(size(x, 1)), UInt32(size(x, 2)))
+write_value(io::IO, x::AbstractMatrix) = isempty(x) ? write(io, T_EMPTY) : write_cells(io, x)
+
+# An array, not empty, as one scalar after another.
+function write_cells(io::IO, x::AbstractVecOrMat)
+    x isa AbstractVector ? write(io, T_VEC, UInt32(length(x))) :
+                           write(io, T_MAT, UInt32(size(x, 1)), UInt32(size(x, 2)))
     for v in x
         write_scalar(io, v)
     end
@@ -255,6 +279,7 @@ end
 
 function read_scalar(io::IO, tag::UInt8)
     tag == T_DOUBLE && return read(io, Float64)
+    tag == T_FORMATTED && return (read(io, UInt8); read(io, Float64))   # only the tests read these
     tag == T_STRING && return String(read(io, read_u32(io)))
     tag == T_EMPTY && return nothing
     tag == T_BOOL && return read(io, UInt8) != 0x00
